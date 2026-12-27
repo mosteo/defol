@@ -21,7 +21,11 @@ with Defol.Deleting;
 with Defol.Enumerating;
 with Defol.Matching;
 
-procedure Defol_Main is
+with System;
+
+procedure Defol_Main with
+   Priority => System.Max_Priority -- Above matchers for progress
+is
    package SL renames Simple_Logging;
    use type SL.Levels;
 
