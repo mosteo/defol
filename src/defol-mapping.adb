@@ -15,7 +15,7 @@ package body Defol.Mapping is
    --  Of the whole map. The maximum height is used when the actual height of
    --  the terminal is unknown.
 
-   Other_Rows : constant := 24;
+   Other_Rows : constant := 27;
    --  Lines for the heading, legend, closing report and shell prompt, so the
    --  whole map remains visible at the end.
 
@@ -195,13 +195,19 @@ package body Defol.Mapping is
       end if;
 
       for Status in Statuses loop
-         Print_Row (Sample (Status, Mode),
-                    (case Status is
-                       when Unmatched => "unmatched",
-                       when Kept      => "matched, kept",
-                       when Doomed    => "matched, to be deleted"),
-                    Usage (First) (Status),
-                    Usage (Last) (Status));
+         if Status /= Linked
+           or else Usage (First) (Status).Files > 0
+           or else Usage (Last) (Status).Files > 0
+         then
+            Print_Row (Sample (Status, Mode),
+                       (case Status is
+                          when Unmatched => "unmatched",
+                          when Kept      => "matched, kept",
+                          when Linked    => "linked, frees nothing",
+                          when Doomed    => "matched, to be deleted"),
+                       Usage (First) (Status),
+                       Usage (Last) (Status));
+         end if;
 
          if Status = Unmatched
            and then Natural'Max (Skipped (First).Files,

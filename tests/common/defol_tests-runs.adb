@@ -86,26 +86,48 @@ package body Defol_Tests.Runs is
       Close (File);
    end Add_File;
 
+   ----------
+   -- Unix --
+   ----------
+
+   function Unix (Command : String; Arguments : String) return Boolean is
+      --  Run a command that is available only in Unix-like systems
+      Program : OS.String_Access := OS.Locate_Exec_On_Path (Command);
+      Args    : OS.Argument_List_Access :=
+                  OS.Argument_String_To_List (Arguments);
+      Success : Boolean := False;
+   begin
+      if OS.Directory_Separator = '/' and then OS."/=" (Program, null) then
+         OS.Spawn (Program.all, Args.all, Success);
+      end if;
+      OS.Free (Program);
+      OS.Free (Args);
+      return Success;
+   end Unix;
+
    --------------
    -- Add_Pipe --
    --------------
 
    function Add_Pipe (This : in out Sandbox;
-                      Path : String) return Boolean
-   is
-      Mkfifo  : OS.String_Access := OS.Locate_Exec_On_Path ("mkfifo");
-      Args    : OS.Argument_List := (1 => new String'(Path));
-      Success : Boolean := False;
+                      Path : String) return Boolean is
    begin
       This.Enter;
-      if OS.Directory_Separator = '/' and then OS."/=" (Mkfifo, null) then
-         OS.Spawn (Mkfifo.all, Args, Success);
-         This.Pipes.Append (Path);
-      end if;
-      OS.Free (Mkfifo);
-      OS.Free (Args (1));
-      return Success;
+      This.Pipes.Append (Path);
+      return Unix ("mkfifo", Path);
    end Add_Pipe;
+
+   -------------------
+   -- Add_Hard_Link --
+   -------------------
+
+   function Add_Hard_Link (This     : in out Sandbox;
+                           Path     : String;
+                           Existing : String) return Boolean is
+   begin
+      This.Enter;
+      return Unix ("ln", Existing & " " & Path);
+   end Add_Hard_Link;
 
    ------------
    -- Exists --

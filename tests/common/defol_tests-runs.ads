@@ -23,6 +23,12 @@ package Defol_Tests.Runs is
    --  Create a named pipe in an existing folder. Returns False if they aren't
    --  supported.
 
+   function Add_Hard_Link (This     : in out Sandbox;
+                           Path     : String;
+                           Existing : String) return Boolean;
+   --  Path will be a hard link to the Existing file. Returns False if not
+   --  supported.
+
    function Exists (This : in out Sandbox; Path : String) return Boolean;
 
    function Run (This      : in out Sandbox;

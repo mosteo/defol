@@ -82,6 +82,8 @@ outcomes for each identical file in the set:
 - **Starter_In_Another_Tree**: A file with duplicates when no copy exists in primary tree
 - **Sibling_In_Another_Tree**: Duplicate in same folder as starter outside primary tree
 - **Matched_In_Another_Tree**: Duplicate elsewhere outside the primary tree
+- **Linked_In_Primary_Tree**, **Linked_In_Another_Tree**: Duplicate whose
+  deletion wouldn't free any space (see [Hard links](#hard-links))
 
 The primary tree is the first folder given in the command line, which
 determines the classification of matches. A starter is the first file in the
@@ -95,6 +97,21 @@ Match sets are deterministic, with files sorted by their match kind and path.
 
 Results are saved to a `defol_report.txt` file in the current working
 directory.
+
+### Hard Links
+
+Hard links to the same data are matched without reading them. They can be
+deleted as any other duplicate, but the data is freed only when no links to it
+remain, inside or outside of the given folders. Files marked as `dele` that
+don't free anything are reported with one of the `Linked_In_` kinds instead of
+the usual ones. If all links to some data would be deleted, one of them is
+reported with its usual kind. This way, the sizes of the `dele` files that
+aren't linked add up to the space that would be freed.
+
+These figures presume that everything marked as `dele` is deleted.
+
+If the same folder is found through two different paths, for example because of
+a bind mount, nothing is deleted in it, as it would disappear from both.
 
 ## Duplicate Folder Detection
 
@@ -161,6 +178,8 @@ Summary of TARGET: /home/user/usb
 ```
 
 Everything counted as matched would be deleted, and all the rest would remain.
+A last line has the totals in bytes, including the space that would be freed,
+which excludes [hard links](#hard-links) to data that would remain.
 The ratio is the matched portion of the data, rounded down. It is 100% only if
 nothing would remain in the folder, not even skipped files, so anything else is
 at most 99%. Links, special files and unreadable folders count as one file
@@ -193,7 +212,9 @@ Map of /home/user/photos
 
 The legend shows the size and number of files in each state, for each folder.
 Skipped files are those that were not compared, as described in the previous
-section. They are drawn as unmatched, because they would remain.
+section. They are drawn as unmatched, because they would remain. Hard links
+that would be deleted without freeing any space are drawn with `%`, or in
+yellow.
 
 The names of fully duplicated folders are highlighted: `#name#` when everything
 in them would be deleted, `=name=` otherwise. This requires that all files have

@@ -8,6 +8,8 @@ with Defol_Termination;
 
 with GNAT.IO;
 
+with Interfaces;
+
 with Simple_Logging.Artsy;
 
 with Stopwatch;
@@ -483,6 +485,9 @@ package body Defol is
           Parent  => Parent,
           Root    => (if Parent = null then null else Parent.Root),
           Skipped => Kind not in File | Directory,
+          Identity => (if Kind in File | Directory
+                       then Defol_File_Ids.Identify (Path)
+                       else (others => <>)),
           others  => <>));
 
    -------------
@@ -539,11 +544,46 @@ package body Defol is
       use all type Defol_Treemap.Statuses;
    begin
       return (case Item.Outcome is
-                 when Doomed        => Matched,
+                 when Defol_Treemap.Deleted_Statuses => Matched,
                  when Kept          => Unmatched,
                  when Defol_Treemap.Unmatched =>
                    (if Item.Skipped then Skipped else Unmatched));
    end Fate;
+
+   ----------------
+   -- Count_Link --
+   ----------------
+
+   procedure Count_Link (Counters : in out Id_Counters.Map; Item : Item_Ptr) is
+      Position : Id_Counters.Cursor;
+      Inserted : Boolean;
+   begin
+      if Defol_File_Ids.Has_Links (Item.Identity) then
+         Counters.Insert (Item.Identity, 0, Position, Inserted);
+         Counters (Position) := Counters (Position) + 1;
+      end if;
+   end Count_Link;
+
+   ----------------
+   -- Frees_Data --
+   ----------------
+
+   function Frees_Data (Counters : in out Id_Counters.Map;
+                        Item     : Item_Ptr) return Boolean
+   is
+      use type Interfaces.Unsigned_64;
+   begin
+      if not Defol_File_Ids.Has_Links (Item.Identity) then
+         return True;
+      elsif Interfaces.Unsigned_64 (Counters (Item.Identity))
+        = Item.Identity.Links
+      then
+         Counters (Item.Identity) := 0;
+         return True;
+      else
+         return False;
+      end if;
+   end Frees_Data;
 
    ---------------
    -- Is_Target --
@@ -684,6 +724,11 @@ package body Defol is
             return False;
          end if;
 
+         --  Don't delete something that would disappear also elsewhere
+         if Item.Parent /= null and then Item.Parent.Has_Aliases then
+            return False;
+         end if;
+
          --  In single-tree mode, delete all duplicate (non-reference) files
          if Single_Root then
             return True;
@@ -711,6 +756,11 @@ package body Defol is
 
          --  Dir must have 100% overlap ratio
          if Dir_Ratio /= 1.0 then
+            return False;
+         end if;
+
+         --  Don't delete something that would disappear also elsewhere
+         if Dir.Has_Aliases then
             return False;
          end if;
 
@@ -754,11 +804,12 @@ package body Defol is
       ---------------
 
       function File_Line (Kind   : Match_Kinds;
-                          Doomed : Boolean;
                           Id     : Positive;
                           Item   : Item_Ptr) return String
       is (Kind'Image
-          & (if Doomed then " dele" else " keep")
+          & (if Item.Outcome in Defol_Treemap.Deleted_Statuses
+             then " dele"
+             else " keep")
           & Id'Image
           & Data_Size (Item)'Image
           & " " & Item.Path);
@@ -793,7 +844,6 @@ package body Defol is
                         else (if Target_Primary
                               then Unmatched_In_Primary_Tree
                               else Unmatched_In_Another_Tree)),
-                     Doomed => False,
                      Id     => Item.Id,
                      Item   => Item));
             end if;
@@ -827,6 +877,57 @@ package body Defol is
 
       procedure Report_Matches (Size : Defol.Sizes) is
 
+         Links : Id_Counters.Map;
+         --  Hard links to be deleted. As all links to the same data have the
+         --  same size, they are reported (if at all) in the same call.
+
+         function Is_Ready (M : Match_Ptr) return Boolean
+         is (not M.Reported and then M.Members.First_Element.Size = Size);
+
+         ---------------------
+         -- Decide_Outcomes --
+         ---------------------
+
+         procedure Decide_Outcomes (M : Match_Ptr) is
+            use Defol_File_Ids;
+
+            Reference_Item : constant Item_Ptr := Select_Reference_Item (M);
+
+            Unlinked : Id_Item_Maps.Map;
+            --  Files to keep that should have a single path
+         begin
+            M.Decided := True;
+
+            for Item of M.Members loop
+               if Should_Delete_File (Item, Reference_Item) then
+                  Item.Outcome := Defol_Treemap.Doomed;
+               else
+                  Item.Outcome := Defol_Treemap.Kept;
+                  if Item.Identity.Known
+                    and then not Has_Links (Item.Identity)
+                  then
+                     Unlinked.Include (Item.Identity, Item);
+                  end if;
+               end if;
+            end loop;
+
+            for Item of M.Members loop
+               if Item.Outcome in Defol_Treemap.Deleted_Statuses then
+                  if Item.Identity.Known
+                    and then not Has_Links (Item.Identity)
+                    and then Unlinked.Contains (Item.Identity)
+                  then
+                     Item.Outcome := Defol_Treemap.Kept;
+                     Logger.Warning
+                       ("Keeping " & Item.Path & " because it is the same file"
+                        & " as " & Unlinked (Item.Identity).Path);
+                  else
+                     Count_Link (Links, Item);
+                  end if;
+               end if;
+            end loop;
+         end Decide_Outcomes;
+
          ------------------
          -- Report_Match --
          ------------------
@@ -840,7 +941,11 @@ package body Defol is
 
             function Compute_Match_Kind (Item : Item_Ptr) return Match_Kinds is
             begin
-               if Item = Reference_Item then
+               if Item.Outcome in Defol_Treemap.Linked then
+                  return (if Item.Root = First_Root
+                          then Linked_In_Primary_Tree
+                          else Linked_In_Another_Tree);
+               elsif Item = Reference_Item then
                   --  This is the reference item (starter)
                   if Item.Root = First_Root then
                      return Starter_In_Primary_Tree;
@@ -877,6 +982,18 @@ package body Defol is
             --  Select reference item using consolidated logic
             Reference_Item := Select_Reference_Item (M'Unrestricted_Access);
 
+            for Item of M.Members loop
+               case Item.Outcome is
+                  when Defol_Treemap.Doomed =>
+                     Doomed_Size := Doomed_Size + Item.Size;
+                  when Defol_Treemap.Linked =>
+                     Linked_Files := Linked_Files + 1;
+                     Linked_Size  := Linked_Size + Item.Size;
+                  when others =>
+                     null;
+               end case;
+            end loop;
+
             Logger.Info (""); --  Break from progress line
 
             --  Report each member with its computed match kind, in order
@@ -885,18 +1002,10 @@ package body Defol is
                for Item of M.Members loop
                   declare
                      Kind : constant Match_Kinds := Compute_Match_Kind (Item);
-                     Doomed : constant Boolean :=
-                       Should_Delete_File (Item, Reference_Item);
                      Match_Line : constant String :=
-                       File_Line (Kind, Doomed,
-                                  M.Members.First_Element.Id, Item);
+                       File_Line (Kind, M.Members.First_Element.Id, Item);
                   begin
                      if Kind = K then
-                        Item.Outcome :=
-                          (if Doomed
-                           then Defol_Treemap.Doomed
-                           else Defol_Treemap.Kept);
-
                         --  Console output (respects log level)
                         Logger.Info (Match_Line);
                         --  File output (always)
@@ -915,13 +1024,33 @@ package body Defol is
          --  Update progress
          Sizes_Processed := Sizes_Processed + 1;
 
+         --  Before reporting anything, find out what is to be deleted, as
+         --  links to the same data may be in several match groups.
+         for Match of Pending_Matches loop
+            if Is_Ready (Match) and then not Match.Decided then
+               Decide_Outcomes (Match);
+            end if;
+         end loop;
+
+         for Cursor in Pending_Matches.Iterate loop
+            declare
+               use type Defol_Treemap.Statuses;
+               Item : constant Item_Ptr := Id_Match_Maps.Key (Cursor);
+            begin
+               if Is_Ready (Id_Match_Maps.Element (Cursor))
+                 and then Item.Outcome = Defol_Treemap.Doomed
+                 and then not Frees_Data (Links, Item)
+               then
+                  Item.Outcome := Defol_Treemap.Linked;
+               end if;
+            end;
+         end loop;
+
          --  Report all match groups for this size
          for Match of Pending_Matches loop
             --  Only report if this item has the target size and the match
             --  hasn't been reported yet
-            if not Match.Reported
-              and then Match.Members.First_Element.Size = Size
-            then
+            if Is_Ready (Match) then
                --  Delete files from this match if deletion is enabled
                if Delete_Files_Mode then
                   Enqueue_Files_For_Deletion (Match);
@@ -1700,6 +1829,13 @@ package body Defol is
          Put_Line ("Found " & To_GB (Duped)
                & " GBs of duplicated data (not including one original"
                & " per match set).");
+         Put_Line ("Deleting all files marked as 'dele' would free "
+               & To_GB (Doomed_Size) & " GBs.");
+         if Linked_Files > 0 then
+            Put_Line ("This excludes " & Trim (Linked_Files'Image)
+                  & " files with " & To_GB (Linked_Size)
+                  & " GBs that are hard links to data that would remain.");
+         end if;
       end Print_Closing_Report;
 
       ----------------
@@ -1777,29 +1913,25 @@ package body Defol is
         (Match : Match_Ptr)
       is
       begin
-         --  Select reference item using consolidated logic
-         declare
-            Reference_Item : constant Item_Ptr :=
-              Select_Reference_Item (Match);
+         Logger.Info ("Deleting: Ref file: "
+                      & Select_Reference_Item (Match).Path);
 
-         begin
-            Logger.Info ("Deleting: Ref file: " & Reference_Item.Path);
-
-            --  Delete all duplicates (non-reference items)
-            for Item of Match.Members loop
-               if Delete_Files_Mode and then
-                  Should_Delete_File (Item, Reference_Item)
-               then
-                  --  This is a duplicate file to delete
-                  Logger.Info ("Enqueuing: DEL"
-                     & (if not Dewit_Mode then " (mock)" else "")
-                     & " file: " & Item.Path);
-                  Files_To_Delete := Files_To_Delete + 1;
+         --  Delete all duplicates (non-reference items)
+         for Item of Match.Members loop
+            if Delete_Files_Mode
+              and then Item.Outcome in Defol_Treemap.Deleted_Statuses
+            then
+               --  This is a duplicate file to delete
+               Logger.Info ("Enqueuing: DEL"
+                  & (if not Dewit_Mode then " (mock)" else "")
+                  & " file: " & Item.Path);
+               Files_To_Delete := Files_To_Delete + 1;
+               if Item.Outcome in Defol_Treemap.Doomed then
                   Files_Size_Freed := Files_Size_Freed + Item.Size;
-                  Deletion_Queue.Append (Item.Path);
                end if;
-            end loop;
-         end;
+               Deletion_Queue.Append (Item.Path);
+            end if;
+         end loop;
       end Enqueue_Files_For_Deletion;
 
       -------------------------------
@@ -1808,6 +1940,40 @@ package body Defol is
 
       procedure Process_Folder_Deletions
       is
+         Doomed : Item_Sets.Set;
+         --  A folder may be duplicated in several others, but it can be
+         --  deleted only once.
+
+         Links  : Id_Counters.Map;
+         --  Hard links in those folders
+
+         function Is_Deleted (Item : Item_Ptr) return Boolean
+         is (Item.Kind = File
+             and then Item.Parent /= null
+             and then Doomed.Contains (Item.Parent));
+         --  Fully duplicated folders don't have subfolders
+
+         -----------------
+         -- Count_Links --
+         -----------------
+
+         procedure Count_Links (Item : Item_Ptr) is
+         begin
+            if Is_Deleted (Item) then
+               Count_Link (Links, Item);
+            end if;
+         end Count_Links;
+
+         ----------------
+         -- Count_Size --
+         ----------------
+
+         procedure Count_Size (Item : Item_Ptr) is
+         begin
+            if Is_Deleted (Item) and then Frees_Data (Links, Item) then
+               Folders_Size_Freed := Folders_Size_Freed + Item.Size;
+            end if;
+         end Count_Size;
 
          ---------------------
          -- Process_Overlap --
@@ -1833,20 +1999,29 @@ package body Defol is
                Dir_To_Delete := Overlap.Dir_2;
             end if;
 
-            --  Perform the deletion if we identified a target
+            --  Take note of the folder if we identified a target
             if Delete_Dirs_Mode and then Dir_To_Delete /= null then
-               Logger.Info ("Enqueuing: DEL"
-                     & (if not Dewit_Mode then " (mock)" else "")
-                     & " folder: " & Dir_To_Delete.Path);
-               Folders_To_Delete := Folders_To_Delete + 1;
-               Folders_Size_Freed :=
-                  Folders_Size_Freed + Dir_To_Delete.Size;
-               Deletion_Queue.Append (Dir_To_Delete.Path);
+               Doomed.Include (Dir_To_Delete);
             end if;
          end Process_Overlap;
 
       begin
          Iterate_Overlaps (Process_Overlap'Access);
+
+         if Doomed.Is_Empty then
+            return;
+         end if;
+
+         Defol.Items.Iterate (Count_Links'Access);
+         Defol.Items.Iterate (Count_Size'Access);
+
+         for Dir of Doomed loop
+            Logger.Info ("Enqueuing: DEL"
+                  & (if not Dewit_Mode then " (mock)" else "")
+                  & " folder: " & Dir.Path);
+            Folders_To_Delete := Folders_To_Delete + 1;
+            Deletion_Queue.Append (Dir.Path);
+         end loop;
       end Process_Folder_Deletions;
 
       -------------------------------
@@ -2246,6 +2421,27 @@ package body Defol is
          --  this is worth touching.
 
          --  Update parent size if parent exists
+         if Item.Kind = Directory and then Item.Identity.Known then
+            if Folders.Contains (Item.Identity) then
+               declare
+                  First : constant Item_Ptr := Folders (Item.Identity);
+               begin
+                  Item.Has_Aliases  := True;
+                  First.Has_Aliases := True;
+                  --  Subfolders are in the same situation; don't insist
+                  if Item.Parent = null
+                    or else not Item.Parent.Has_Aliases
+                  then
+                     Logger.Warning
+                       ("Nothing will be deleted in " & Item.Path
+                        & " because it is the same folder as " & First.Path);
+                  end if;
+               end;
+            else
+               Folders.Insert (Item.Identity, Item);
+            end if;
+         end if;
+
          declare
             Ancestor : Item_Ptr := Item.Parent;
             Name_Len : constant Sizes := Sizes (Den.Simple_Name (Path)'Length);
@@ -2377,6 +2573,15 @@ package body Defol is
 
       --  Account for savings: total is what a naïve full read would cost
       Savings_Stats.Add_Bytes_Total (2 * L.Size);
+
+      --  Hard links to the same data don't need to be read. When there are no
+      --  links, same identity isn't expected, so better to compare the data.
+
+      if Defol_File_Ids.Has_Links (L.Identity)
+        and then Defol_File_Ids.Same_File (L.Identity, R.Identity)
+      then
+         return True;
+      end if;
 
       if not Same (L.Start, R.Start) then
          Logger.Debug ("different beginning");

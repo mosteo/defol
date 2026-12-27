@@ -11,6 +11,7 @@ with Ada.Streams; use Ada.Streams;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Unbounded;
 
+with Defol_File_Ids;
 with Defol_Treemap;
 
 with Den;
@@ -75,9 +76,11 @@ package Defol with Elaborate_Body is
                         Starter_In_Primary_Tree,
                         Sibling_In_Primary_Tree,
                         Matched_In_Primary_Tree,
+                        Linked_In_Primary_Tree,
                         Starter_In_Another_Tree,
                         Sibling_In_Another_Tree,
                         Matched_In_Another_Tree,
+                        Linked_In_Another_Tree,
                         Unmatched_In_Primary_Tree,
                         Unmatched_In_Another_Tree,
                         Skipped_In_Primary_Tree,
@@ -86,9 +89,11 @@ package Defol with Elaborate_Body is
    --  Match_Kind applies per file of match, so some of those are exclusive:
    --  there can only be one starter, be it in primary tree or not. This way we
    --  can know if an original exists in the primary tree. Siblings are in the
-   --  same folder as the starter, matched are in any other place. Unmatched
-   --  and skipped files are not part of any match, and are reported only on
-   --  demand.
+   --  same folder as the starter, matched are in any other place. Linked are
+   --  those whose deletion wouldn't free any space, because of other hard
+   --  links to the same data that would remain, no matter where they are.
+   --  Unmatched and skipped files are not part of any match, and are reported
+   --  only on demand.
 
    --  If the objective is to delete duplicates, starters should never be
    --  deleted.
@@ -172,6 +177,14 @@ package Defol with Elaborate_Body is
 
       Outcome : Defol_Treemap.Statuses := Defol_Treemap.Unmatched;
       --  For files, set when their match set is reported
+
+      Identity : Defol_File_Ids.Identity;
+      --  Only for files and folders
+
+      Has_Aliases : Boolean := False;
+      --  For folders that can be reached through several paths (because of
+      --  bind mounts or similar). Deleting a file in them would delete it in
+      --  all of those paths, so nothing should be deleted.
 
       Skipped : Boolean := False;
       --  True if not compared: files out of size limits or unreadable, links,
@@ -312,6 +325,7 @@ package Defol with Elaborate_Body is
 
    type Match is limited record
       Members  : Item_Sets.Set;
+      Decided  : Boolean := False; --  The outcome of its members is known
       Reported : Boolean := False;
    end record;
 
@@ -319,6 +333,24 @@ package Defol with Elaborate_Body is
 
    package Id_Match_Maps is new
      Ada.Containers.Ordered_Maps (Item_Ptr, Match_Ptr, Smaller_Id);
+
+   --  Types to keep track of hard links
+
+   package Id_Item_Maps is new
+     Ada.Containers.Ordered_Maps
+       (Defol_File_Ids.Identity, Item_Ptr, Defol_File_Ids.Precedes);
+
+   package Id_Counters is new
+     Ada.Containers.Ordered_Maps
+       (Defol_File_Ids.Identity, Natural, Defol_File_Ids.Precedes);
+
+   procedure Count_Link (Counters : in out Id_Counters.Map; Item : Item_Ptr);
+   --  Count that the item is going to be deleted
+
+   function Frees_Data (Counters : in out Id_Counters.Map;
+                        Item     : Item_Ptr) return Boolean;
+   --  True if the data is freed once all counted items are deleted. If there
+   --  are several links to it, only the first one asked about will say so.
 
    --  Types to keep track of folder overlaps
 
@@ -548,12 +580,18 @@ package Defol with Elaborate_Body is
 
       Files_To_Delete    : Natural := 0;
       Folders_To_Delete  : Natural := 0;
-      Files_Size_Freed   : Sizes := 0;
+      Files_Size_Freed   : Sizes := 0; -- Excluding links to remaining data
       Folders_Size_Freed : Sizes := 0;
       --  Deletion tracking
 
       Deletion_Errors : Error_Lists.Vector;
       --  Errors encountered during deletion
+
+      Doomed_Size         : Sizes   := 0;
+      Linked_Files        : Natural := 0;
+      Linked_Size         : Sizes   := 0;
+      --  Data that would be freed by deleting all files that could be, and
+      --  files among those that don't free anything.
 
       Total_Files_Seen    : Natural := 0;
       --  Total number of unique paths processed
@@ -670,6 +708,9 @@ package Defol with Elaborate_Body is
    private
 
       Map : Path_To_Item_Maps.Map;
+
+      Folders : Id_Item_Maps.Map;
+      --  To detect the ones that can be reached through several paths
 
    end Items;
 

@@ -287,6 +287,12 @@ begin
       GNAT.IO.Put_Line
         ("    deleted in other trees. All copies in the primary tree");
       GNAT.IO.Put_Line ("    are deleted if there is more than one.");
+      GNAT.IO.Put_Line
+        ("  - Files reported as LINKED don't free any space when deleted, as");
+      GNAT.IO.Put_Line ("    other hard links to their data would remain.");
+      GNAT.IO.Put_Line
+        ("  - Nothing is deleted in a folder found through several paths,");
+      GNAT.IO.Put_Line ("    e.g. because of a bind mount.");
       GNAT.IO.Put_Line ("");
       GNAT.IO.Put_Line ("Folders:");
       GNAT.IO.Put_Line

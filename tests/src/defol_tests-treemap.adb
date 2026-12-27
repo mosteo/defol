@@ -100,6 +100,7 @@ procedure Defol_Tests.Treemap is
       Assert (Size (Root) = 600);
       Assert (Usage (Root) = (Unmatched => (150, 2),
                               Kept      => (260, 2),
+                              Linked    => (0, 0),
                               Doomed    => (190, 2)));
       Assert (Total (Root) = (600, 6));
       Assert (Skipped (Root) = (0, 0));
@@ -169,6 +170,25 @@ procedure Defol_Tests.Treemap is
       Assert (Contains (Render (Root, 60, 16), "#"));
       Assert (Contains (Render (Root, 60, 16), "="));
    end Small_Data;
+
+   -----------
+   -- Links --
+   -----------
+
+   procedure Links is
+      Root : constant Folder_Ptr := New_Folder ("root");
+      Dir  : constant Folder_Ptr := New_Folder ("dir", Root);
+   begin
+      --  They are also deleted, so they don't prevent the mark
+      Add_File (Dir, 50, Linked);
+      Add_File (Dir, 50, Doomed);
+      Assert (Fully_Doomed (Dir));
+      Assert (Total (Dir) = (100, 2));
+      Assert_Equal (Render (Root, 12, 3),
+                    "+#dir#-----+" & LF &
+                    "|%%%%%#####|" & LF &
+                    "+----------+" & LF);
+   end Links;
 
    -----------
    -- Names --
@@ -246,6 +266,7 @@ begin
    Exact_Output;
    Nesting;
    Small_Data;
+   Links;
    Names;
    Many_Boxes;
 

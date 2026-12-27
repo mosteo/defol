@@ -17,7 +17,10 @@ package Defol_Treemap is
    type Statuses is
      (Unmatched, --  Not found elsewhere, or not compared
       Kept,      --  Found elsewhere, but not to be deleted
+      Linked,    --  To be deleted, but without freeing any space
       Doomed);   --  Found elsewhere and to be deleted
+
+   subtype Deleted_Statuses is Statuses range Linked .. Doomed;
 
    subtype Bytes is Long_Long_Integer range 0 .. Long_Long_Integer'Last;
 
@@ -63,7 +66,8 @@ package Defol_Treemap is
 
    function Size (This : Folder_Ptr) return Bytes is (Total (This).Size);
 
-   subtype Matched_Statuses is Statuses range Kept .. Doomed;
+   subtype Name_Statuses is Statuses with
+     Static_Predicate => Name_Statuses in Kept | Doomed;
 
    function Fully_Matched (This : Folder_Ptr) return Boolean;
    --  True when all the files in the folder and below exist elsewhere,
@@ -107,7 +111,7 @@ package Defol_Treemap is
    --  How data with this status is drawn
 
    function Sample_Name (Name   : String;
-                         Status : Matched_Statuses;
+                         Status : Name_Statuses;
                          Mode   : Modes) return String;
    --  How the name of a fully duplicated folder is drawn. Doomed is for the
    --  ones in which everything is to be deleted.
@@ -158,7 +162,7 @@ private
 
    type Styles is (Blank,
                    Border,
-                   Fill_Unmatched, Fill_Kept, Fill_Doomed,
+                   Fill_Unmatched, Fill_Kept, Fill_Linked, Fill_Doomed,
                    Name_Unmatched, Name_Kept, Name_Doomed);
 
    type Cell is record

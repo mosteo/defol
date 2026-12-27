@@ -82,6 +82,7 @@ package body Defol.Summary is
       Rows       : Row_Maps.Map;
       Root_Files : Tally;
       Totals     : Tally;
+      Freed      : Bytes := 0; --  By deleting everything matched
 
       -----------
       -- Count --
@@ -139,6 +140,10 @@ package body Defol.Summary is
 
          if Item.Kind /= Directory or else Item.Skipped then
             Add (Totals);
+
+            if Item.Outcome = Doomed then
+               Freed := Freed + Bytes (Data_Size (Item));
+            end if;
 
             if Item = Root
               or else (Item.Parent = Root and then Item.Kind /= Directory)
@@ -215,7 +220,8 @@ package body Defol.Summary is
         ("Exact bytes: total" & Total (Totals).Size'Image
          & ", matched" & Totals (Matched).Size'Image
          & ", unmatched" & Totals (Unmatched).Size'Image
-         & ", skipped" & Totals (Skipped).Size'Image);
+         & ", skipped" & Totals (Skipped).Size'Image
+         & ", freed" & Freed'Image);
    end Print_Root;
 
    -------------------

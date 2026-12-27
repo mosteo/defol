@@ -55,7 +55,8 @@ begin
    Assert (Box.Printed ("7 B 1 7 B 1 0 B 0 0 B 0 100% full"));
    Assert (Box.Printed ("65 B 7 27 B 3 38 B 3 0 B 1 41% TOTAL"));
    Assert (Box.Printed
-           ("Exact bytes: total 65, matched 27, unmatched 38, skipped 0"));
+           ("Exact bytes: total 65, matched 27, unmatched 38, skipped 0,"
+            & " freed 27"));
    Assert (not Contains (Box.Output, "deep"));
    Assert_Order ("big", "small");
    Assert_Order ("small", "(files)");

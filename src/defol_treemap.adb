@@ -44,11 +44,13 @@ package body Defol_Treemap is
    Fill_Style : constant array (Statuses) of Styles :=
                   (Unmatched => Fill_Unmatched,
                    Kept      => Fill_Kept,
+                   Linked    => Fill_Linked,
                    Doomed    => Fill_Doomed);
 
    Name_Style : constant array (Statuses) of Styles :=
                   (Unmatched => Name_Unmatched,
                    Kept      => Name_Kept,
+                   Linked    => Name_Doomed,
                    Doomed    => Name_Doomed);
 
    -----------
@@ -61,11 +63,13 @@ package body Defol_Treemap is
             (case Status is
                 when Unmatched => ".",
                 when Kept      => "=",
+                when Linked    => "%",
                 when Doomed    => "#"),
           when ANSI  =>
             (case Status is
                 when Unmatched => U ("░"),
                 when Kept      => U ("▒"),
+                when Linked    => U ("▓"),
                 when Doomed    => U ("█")));
 
    --------------
@@ -80,6 +84,7 @@ package body Defol_Treemap is
             when Blank | Border | Name_Unmatched => "",
             when Fill_Unmatched => AnsiAda.Style (Dim),
             when Fill_Kept      => Foreground (Green),
+            when Fill_Linked    => Foreground (Yellow),
             when Fill_Doomed    => Foreground (Red),
             when Name_Kept      => AnsiAda.Style (Bright)
                                    & Foreground (Black)
@@ -157,7 +162,7 @@ package body Defol_Treemap is
    -----------------
 
    function Sample_Name (Name   : String;
-                         Status : Matched_Statuses;
+                         Status : Name_Statuses;
                          Mode   : Modes) return String
    is (if Mode = Plain
        then Glyph (Status, Mode) & Name & Glyph (Status, Mode)
@@ -283,7 +288,8 @@ package body Defol_Treemap is
    -----------
 
    function Total (This : Folder_Ptr) return Amount
-   is (This.Usage (Unmatched) + This.Usage (Kept) + This.Usage (Doomed));
+   is (This.Usage (Unmatched) + This.Usage (Kept)
+       + This.Usage (Linked) + This.Usage (Doomed));
 
    -------------------
    -- Fully_Matched --
@@ -645,6 +651,7 @@ package body Defol_Treemap is
            and then not (Fully_Matched (Box.Folder)
                          and then Size (Box.Folder) in
                            Box.Folder.Usage (Kept).Size
+                         | Box.Folder.Usage (Linked).Size
                          | Box.Folder.Usage (Doomed).Size)
            and then Where.Width >= Nest_Width
            and then Where.Height >= Nest_Height
