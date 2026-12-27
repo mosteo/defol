@@ -54,6 +54,7 @@ is
    Switch_Cleanup      : constant String := "cleanup";
    Switch_Now          : constant String := "now";
    Switch_Namesake     : constant String := "namesake";
+   Switch_Same_Path    : constant String := "same-path";
    Switch_Jobs         : constant String := "jobs";
    Switch_Map          : constant String := "map";
    Switch_Map_Style    : constant String := "map-style";
@@ -192,7 +193,16 @@ begin
    AP.Add_Option (Make_Boolean_Option (False),
                   Name        => Switch_Namesake,
                   Long_Option => "namesake",
-                  Usage       => "Only find duplicates among files with same name");
+                  Usage       => "Only find duplicates among files with same"
+                                 & " name");
+
+   AP.Add_Option (Make_Boolean_Option (False),
+                  Name        => Switch_Same_Path,
+                  Long_Option => "same-path",
+                  Usage       => "Only find duplicates among files with same"
+                                 & " path relative to their roots"
+                                 & " (requires multiple roots;"
+                                 & " implies --namesake)");
 
    AP.Add_Option (Make_Natural_Option (0),
                   Name         => Switch_Jobs,
@@ -235,7 +245,8 @@ begin
       GNAT.IO.Put_Line ("Deletion Logic:");
       GNAT.IO.Put_Line ("");
       GNAT.IO.Put_Line ("Files:");
-      GNAT.IO.Put_Line ("  - File names are ignored, only contents matter.");
+      GNAT.IO.Put_Line ("  - File names are ignored, only contents matter,");
+      GNAT.IO.Put_Line ("    unless --namesake or --same-path are used.");
       GNAT.IO.Put_Line
         ("  - Single tree mode: keeps first occurrence, deletes rest.");
       GNAT.IO.Put_Line ("  - Multiple trees: keeps all in primary tree, " &
@@ -313,6 +324,8 @@ begin
         AP.Boolean_Value (Switch_Now);
       Namesake_Mode : constant Boolean :=
         AP.Boolean_Value (Switch_Namesake);
+      Same_Path_Mode : constant Boolean :=
+        AP.Boolean_Value (Switch_Same_Path);
       Jobs_Mode : constant Natural :=
         AP.Integer_Value (Switch_Jobs);
       Map_Mode : constant Boolean :=
@@ -423,6 +436,7 @@ begin
          Min_Size          => AP.Integer_Value (Switch_Min_Size),
          Max_Size          => AP.Integer_Value (Switch_Max_Size),
          Namesake          => Namesake_Mode,
+         Same_Path         => Same_Path_Mode,
          Max_Jobs          => Jobs_Mode,
          Match_Family      => Natural (Valid_Roots.Length) < 2
                               or else AP.Boolean_Value (Switch_Family),
@@ -493,6 +507,16 @@ begin
          Error_Exit
            ("--dewit requires at least one of: " &
             "--delete-files, --delete-dirs, --delete");
+      end if;
+
+      --  Validate: files in the same tree can't have the same relative path
+      if Same_Path_Mode then
+         if AP.Boolean_Value (Switch_Family) then
+            Error_Exit
+              ("--same-path cannot be combined with --match-intra-tree");
+         elsif Natural (Valid_Roots.Length) < 2 then
+            Error_Exit ("--same-path requires multiple roots");
+         end if;
       end if;
 
       --  Validate: --map is only for viewing, and needs one or two folders

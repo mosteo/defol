@@ -1,5 +1,6 @@
 --  with AAA.Strings;
 
+with Ada.Containers.Indefinite_Ordered_Maps;
 with Ada.Exceptions;
 
 with Simple_Logging;
@@ -83,12 +84,106 @@ package body Defol.Matching is
    task body Pair_Generator is
       use Item_Sets_By_Size;
 
+      package Sets_By_Key is new Ada.Containers.Indefinite_Ordered_Maps
+        (String, Item_Sets_By_Size.Set);
+
       Group      : Item_Sets_By_Size.Set;
       Cur_Size   : Sizes;
       Item_Count : Natural;
       Done       : Boolean;
       Timer      : Stopwatch.Instance;
       Pair_Count : Natural := 0;
+
+      --------------
+      -- Try_Pair --
+      --------------
+
+      procedure Try_Pair (Item1, Item2 : Item_Ptr;
+                          Count, Total : Natural)
+      is
+         --  Count and Total are for progress on the first item in the pairs
+      begin
+         if Should_Match_Pair (Item1, Item2) then
+            Pending_Items.Add_Pair (Item1, Item2);
+            Pair_Count := Pair_Count + 1;
+         end if;
+
+         if Timer.Elapsed >= Simple_Logging.Spinner_Period then
+            Pending_Items.Progress (null, Count, Total);
+            Timer.Reset;
+         end if;
+      end Try_Pair;
+
+      ------------------------
+      -- Generate_All_Pairs --
+      ------------------------
+
+      procedure Generate_All_Pairs (Items : Item_Sets_By_Size.Set) is
+         Cursor1, Cursor2 : Item_Sets_By_Size.Cursor;
+         Count1           : Natural := 0;
+      begin
+         Cursor1 := Items.First;
+         while Has_Element (Cursor1) loop
+            Count1  := Count1 + 1;
+            Cursor2 := Next (Cursor1);
+            while Has_Element (Cursor2) loop
+               Try_Pair (Element (Cursor1), Element (Cursor2),
+                         Count1, Natural (Items.Length));
+               Cursor2 := Next (Cursor2);
+            end loop;
+            Cursor1 := Next (Cursor1);
+         end loop;
+      end Generate_All_Pairs;
+
+      ----------------------------
+      -- Generate_Primary_Pairs --
+      ----------------------------
+
+      procedure Generate_Primary_Pairs (Items : Item_Sets_By_Size.Set) is
+         --  Only cross-root pairs (primary x other) are valid. Split the items
+         --  into two halves to avoid generating intra-root pairs that would
+         --  just be discarded by Should_Match_Pair.
+         Primary_Group : Item_Sets_By_Size.Set;
+         Other_Group   : Item_Sets_By_Size.Set;
+         Count1        : Natural := 0;
+      begin
+         for Item of Items loop
+            if Item.Root = First_Root then
+               Primary_Group.Insert (Item);
+            else
+               Other_Group.Insert (Item);
+            end if;
+         end loop;
+
+         for Item1 of Primary_Group loop
+            Count1 := Count1 + 1;
+            for Item2 of Other_Group loop
+               Try_Pair (Item1, Item2,
+                         Count1, Natural (Primary_Group.Length));
+            end loop;
+         end loop;
+      end Generate_Primary_Pairs;
+
+      ------------------
+      -- Split_By_Key --
+      ------------------
+
+      function Split_By_Key (Items : Item_Sets_By_Size.Set)
+                             return Sets_By_Key.Map
+      is
+         Position : Sets_By_Key.Cursor;
+         Inserted : Boolean;
+      begin
+         return Result : Sets_By_Key.Map do
+            for Item of Items loop
+               Result.Insert (Pairing_Key (Item),
+                              Item_Sets_By_Size.Empty_Set,
+                              Position, Inserted);
+               Result.Reference (Position).Insert (Item);
+            end loop;
+         end return;
+      end Split_By_Key;
+
    begin
       --  Wait for all enumerators to finish before touching Items
       Pending_Dirs.Wait_For_Enumeration;
@@ -98,83 +193,21 @@ package body Defol.Matching is
            (Group, Cur_Size, Item_Count, Done);
          exit when Done;
 
-         if Item_Count < 2 then
-            --  Singleton: no pairs possible. Items.Is_Empty check will
-            --  eventually cause Done=True on the next call.
-            null;
-         elsif not Match_Family and then not Match_Outsiders then
-            --  Fast path: only cross-root pairs (primary × other) are valid.
-            --  Split the group into two halves to avoid generating intra-root
-            --  pairs that would just be discarded by Should_Match_Pair.
-            declare
-               Primary_Group : Item_Sets_By_Size.Set;
-               Other_Group   : Item_Sets_By_Size.Set;
-               Count1        : Natural := 0;
-            begin
-               for Cursor in Group.Iterate loop
-                  if Element (Cursor).Root = First_Root then
-                     Primary_Group.Insert (Element (Cursor));
-                  else
-                     Other_Group.Insert (Element (Cursor));
-                  end if;
-               end loop;
+         --  For singletons there are no pairs possible. Items.Is_Empty check
+         --  will eventually cause Done=True on the next call.
 
-               if not Primary_Group.Is_Empty
-                  and then not Other_Group.Is_Empty
-               then
-                  Pending_Items.Begin_Size_Group (Cur_Size);
-                  for Item1 of Primary_Group loop
-                     Count1 := Count1 + 1;
-                     for Item2 of Other_Group loop
-                        if Should_Match_Pair (Item1, Item2) then
-                           Pending_Items.Add_Pair (Item1, Item2);
-                           Pair_Count := Pair_Count + 1;
-                        end if;
-                        if Timer.Elapsed >= Simple_Logging.Spinner_Period then
-                           Pending_Items.Progress
-                             (null, Count1,
-                              Integer (Primary_Group.Length));
-                           Timer.Reset;
-                        end if;
-                     end loop;
-                  end loop;
-                  Pending_Items.End_Size_Group (Cur_Size);
+         if Item_Count > 1 then
+            Pending_Items.Begin_Size_Group (Cur_Size);
+
+            for Candidates of Split_By_Key (Group) loop
+               if not Match_Family and then not Match_Outsiders then
+                  Generate_Primary_Pairs (Candidates);
+               else
+                  Generate_All_Pairs (Candidates);
                end if;
-               --  If one half is empty there are no valid pairs; skip
-               --  Begin/End (same as the Item_Count < 2 singleton case).
-            end;
-         else
-            declare
-               Cursor1, Cursor2 : Item_Sets_By_Size.Cursor;
-               Item1, Item2     : Item_Ptr;
-               Count1           : Natural := 0;
-            begin
-               Pending_Items.Begin_Size_Group (Cur_Size);
-               Cursor1 := Group.First;
-               while Has_Element (Cursor1) loop
-                  Item1   := Element (Cursor1);
-                  Count1 := Count1 + 1;
-                  Cursor2 := Next (Cursor1);
-                  while Has_Element (Cursor2) loop
-                     Item2 := Element (Cursor2);
+            end loop;
 
-                     if Should_Match_Pair (Item1, Item2) then
-                        Pending_Items.Add_Pair (Item1, Item2);
-                        Pair_Count := Pair_Count + 1;
-                     end if;
-
-                     Cursor2 := Next (Cursor2);
-
-                     if Timer.Elapsed >= Simple_Logging.Spinner_Period then
-                        Pending_Items.Progress (null, Count1, Item_Count);
-                        Timer.Reset;
-                     end if;
-                  end loop;
-                  Cursor1 := Next (Cursor1);
-               end loop;
-
-               Pending_Items.End_Size_Group (Cur_Size);
-            end;
+            Pending_Items.End_Size_Group (Cur_Size);
          end if;
       end loop;
 

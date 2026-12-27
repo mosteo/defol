@@ -1,0 +1,206 @@
+with AAA.Strings;
+
+with Ada.Command_Line;
+with Ada.Directories;
+with Ada.Streams.Stream_IO;
+
+with GNAT.IO;
+with GNAT.OS_Lib;
+
+package body Defol_Tests.Runs is
+
+   package Dirs renames Ada.Directories;
+   package OS renames GNAT.OS_Lib;
+
+   Report_File : constant String := "defol_report.txt";
+   Output_File : constant String := "output.txt";
+
+   Bin_Dir : constant String :=
+     Dirs.Containing_Directory
+       (Dirs.Full_Name (Ada.Command_Line.Command_Name));
+   --  Where the tests are. Obtained before changing the current directory.
+
+   Defol_Exe : constant String :=
+     Dirs.Compose
+       (Dirs.Compose
+          (Dirs.Containing_Directory (Dirs.Containing_Directory (Bin_Dir)),
+           "bin"),
+        "defol" & (if OS.Directory_Separator = '\' then ".exe" else ""));
+
+   -----------
+   -- Enter --
+   -----------
+
+   procedure Enter (This : in out Sandbox) is
+      Path : constant String :=
+               Dirs.Compose
+                 (Bin_Dir,
+                  "sandbox-"
+                  & AAA.Strings.Trim
+                    (OS.Pid_To_Integer (OS.Current_Process_Id)'Image));
+   begin
+      if This.Path = "" then
+         Dirs.Create_Directory (Path);
+         Dirs.Set_Directory (Path);
+         This.Path := To_Unbounded_String (Dirs.Current_Directory);
+         --  Any softlinks in the path are resolved in this way
+      end if;
+   end Enter;
+
+   --------------
+   -- Finalize --
+   --------------
+
+   overriding procedure Finalize (This : in out Sandbox) is
+   begin
+      if This.Path /= "" then
+         Dirs.Set_Directory (Bin_Dir);
+         Dirs.Delete_Tree (To_String (This.Path));
+         This.Path := Null_Unbounded_String;
+      end if;
+   end Finalize;
+
+   --------------
+   -- Add_File --
+   --------------
+
+   procedure Add_File (This    : in out Sandbox;
+                       Path    : String;
+                       Content : String)
+   is
+      use Ada.Streams.Stream_IO;
+      File : File_Type;
+   begin
+      This.Enter;
+      if (for some Char of Path => Char = '/') then
+         Dirs.Create_Path (Dirs.Containing_Directory (Path));
+      end if;
+      Create (File, Out_File, Path);
+      String'Write (Stream (File), Content);
+      Close (File);
+   end Add_File;
+
+   ------------
+   -- Exists --
+   ------------
+
+   function Exists (This : in out Sandbox; Path : String) return Boolean is
+   begin
+      This.Enter;
+      return Dirs.Exists (Path);
+   end Exists;
+
+   ----------
+   -- Read --
+   ----------
+
+   function Read (Path : String) return String is
+      use Ada.Streams.Stream_IO;
+      File : File_Type;
+   begin
+      Open (File, In_File, Path);
+      return Result : String (1 .. Natural (Size (File))) do
+         String'Read (Stream (File), Result);
+         Close (File);
+      end return;
+   end Read;
+
+   ---------
+   -- Run --
+   ---------
+
+   function Run (This      : in out Sandbox;
+                 Arguments : String) return Integer
+   is
+      Args    : OS.Argument_List_Access :=
+                  OS.Argument_String_To_List (Arguments);
+      Success : Boolean;
+      Code    : Integer;
+   begin
+      This.Enter;
+      Assert (Dirs.Exists (Defol_Exe), "Missing: " & Defol_Exe);
+
+      if Dirs.Exists (Report_File) then
+         Dirs.Delete_File (Report_File);
+      end if;
+
+      OS.Spawn (Defol_Exe, Args.all, Output_File, Success, Code);
+      Assert (Success, "Could not run " & Defol_Exe);
+      OS.Free (Args);
+
+      This.Output := To_Unbounded_String (Read (Output_File));
+      Dirs.Delete_File (Output_File);
+
+      return Code;
+   end Run;
+
+   ---------
+   -- Run --
+   ---------
+
+   procedure Run (This      : in out Sandbox;
+                  Arguments : String)
+   is
+      Code : constant Integer := This.Run (Arguments);
+   begin
+      if Code /= 0 then
+         GNAT.IO.Put_Line (To_String (This.Output));
+         raise Program_Error with
+           "defol " & Arguments & " failed with code" & Code'Image;
+      end if;
+   end Run;
+
+   ------------
+   -- Output --
+   ------------
+
+   function Output (This : Sandbox) return String
+   is (To_String (This.Output));
+
+   --------------
+   -- Reported --
+   --------------
+
+   function Reported (This   : in out Sandbox;
+                      Path   : String := "";
+                      Action : String := "") return Natural
+   is
+      use AAA.Strings;
+
+      Native : String := Path;
+   begin
+      This.Enter;
+
+      if not Dirs.Exists (Report_File) then
+         return 0; --  It isn't created when there's nothing to report
+      end if;
+
+      for Char of Native loop
+         if Char = '/' then
+            Char := OS.Directory_Separator;
+         end if;
+      end loop;
+
+      return Count : Natural := 0 do
+         for Line of Vector'(Split (Replace (Read (Report_File),
+                                             "" & ASCII.CR, ""), ASCII.LF))
+         loop
+            --  Lines are: KIND action numbers... path
+
+            if Line /= ""
+              and then
+                (Action = "" or else Contains (Line, " " & Action & " "))
+              and then
+                (Path = ""
+                 or else Has_Suffix
+                   (Line,
+                    " " & To_String (This.Path)
+                    & OS.Directory_Separator & Native))
+            then
+               Count := Count + 1;
+            end if;
+         end loop;
+      end return;
+   end Reported;
+
+end Defol_Tests.Runs;

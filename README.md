@@ -48,6 +48,17 @@ outside. This is useful when you want to find duplicates in the primary tree
 and keep those outside, e.g., when you want to clean up a folder from files
 found elsewhere.
 
+When a tree is a copy of the primary one, matches in unrelated places are
+usually noise, and deleting them would leave folders half empty. Use
+`--same-path` to match only files with the same path relative to their roots.
+This also speeds up matching. The less strict `--namesake` only requires the
+same file name:
+
+```sh
+# With keep/a/x, copy/a/x and copy/b/x identical, only copy/a/x is matched
+defol --same-path keep copy
+```
+
 A folder given more than once will be ignored after the first occurrence. This
 simplifies comparing a folder against its siblings:
 

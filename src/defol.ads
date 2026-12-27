@@ -36,7 +36,11 @@ generic
    --  Files above this size are not considered for matching (0 = no limit)
 
    Namesake : Boolean := False;
-   --  When true, only pair files with the same base name (without extension)
+   --  When true, only pair files with the same name
+
+   Same_Path : Boolean := False;
+   --  When true, only pair files with the same path relative to their roots.
+   --  Takes precedence over Namesake, as it is stricter.
 
    Match_Family : Boolean := False;
    --  When true, match files under the same root
@@ -707,6 +711,10 @@ private
    function Should_Match_Pair (Item1, Item2 : Item_Ptr) return Boolean;
    --  True when the two items should be matched against each other.
    --  Checks root membership rules (Match_Family, Match_Outsiders,
-   --  First_Root).
+   --  First_Root). It is presumed they already have the same Pairing_Key.
+
+   function Pairing_Key (Item : Item_Ptr) return String;
+   --  Only items with the same key can match, according to Same_Path and
+   --  Namesake. Without either of those, all items have the same key.
 
 end Defol;

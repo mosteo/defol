@@ -579,16 +579,21 @@ package body Defol is
          end if;
       end if;
 
-      --  If Namesake is true, files must share the same name
-      if Namesake and then
-         Ada.Directories.Simple_Name (Item1.Path) /=
-         Ada.Directories.Simple_Name (Item2.Path)
-      then
-         return False;
-      end if;
-
       return True;
    end Should_Match_Pair;
+
+   -----------------
+   -- Pairing_Key --
+   -----------------
+
+   function Pairing_Key (Item : Item_Ptr) return String
+   is (if Same_Path then
+          Item.Path (Item.Path'First + Item.Root.Path'Length
+                     .. Item.Path'Last)
+       elsif Namesake then
+          Den.Simple_Name (Item.Path)
+       else
+          "");
 
    -------------------
    -- Pending_Items --
