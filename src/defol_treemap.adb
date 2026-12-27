@@ -191,6 +191,21 @@ package body Defol_Treemap is
         & " " & Unit'Image;
    end Image;
 
+   -----------
+   -- Right --
+   -----------
+
+   function Right (Text : String; Width : Positive) return String
+   is ((1 .. Integer'Max (1, Width - Text'Length) => ' ') & Text);
+
+   -----------
+   -- Image --
+   -----------
+
+   function Image (This : Amount) return String
+   is (Right (Image (This.Size), Size_Width)
+       & Right (AAA.Strings.Trim (This.Files'Image), Files_Width));
+
    ----------------
    -- New_Folder --
    ----------------
@@ -215,15 +230,24 @@ package body Defol_Treemap is
    -- Add_File --
    --------------
 
-   procedure Add_File (Parent : Folder_Ptr;
-                       Size   : Bytes;
-                       Status : Statuses)
+   procedure Add_File (Parent  : Folder_Ptr;
+                       Size    : Bytes;
+                       Status  : Statuses;
+                       Skipped : Boolean := False)
    is
       Files    : Segment := (Size, Status);
       Ancestor : Folder_Ptr := Parent;
    begin
+      while Ancestor /= null loop
+         Ancestor.Usage (Status) := Ancestor.Usage (Status) + (Size, 1);
+         if Skipped then
+            Ancestor.Skipped := Ancestor.Skipped + (Size, 1);
+         end if;
+         Ancestor := Ancestor.Parent;
+      end loop;
+
       if Size = 0 then
-         return;
+         return; --  Nothing to draw
       end if;
 
       --  Extend the last segment when possible
@@ -240,37 +264,25 @@ package body Defol_Treemap is
       end if;
 
       Parent.Contents.Append ((Is_Folder => False, Files => Files));
-
-      while Ancestor /= null loop
-         Ancestor.Usage (Status) := Ancestor.Usage (Status) + Size;
-         Ancestor := Ancestor.Parent;
-      end loop;
    end Add_File;
-
-   ---------------------
-   -- Mark_Incomplete --
-   ---------------------
-
-   procedure Mark_Incomplete (This : Folder_Ptr) is
-      Ancestor : Folder_Ptr := This;
-   begin
-      while Ancestor /= null and then not Ancestor.Incomplete loop
-         Ancestor.Incomplete := True;
-         Ancestor := Ancestor.Parent;
-      end loop;
-   end Mark_Incomplete;
 
    -----------
    -- Usage --
    -----------
 
-   function Usage (This : Folder_Ptr) return Status_Bytes is (This.Usage);
+   function Usage (This : Folder_Ptr) return Status_Amounts is (This.Usage);
 
-   ----------
-   -- Size --
-   ----------
+   -------------
+   -- Skipped --
+   -------------
 
-   function Size (This : Folder_Ptr) return Bytes
+   function Skipped (This : Folder_Ptr) return Amount is (This.Skipped);
+
+   -----------
+   -- Total --
+   -----------
+
+   function Total (This : Folder_Ptr) return Amount
    is (This.Usage (Unmatched) + This.Usage (Kept) + This.Usage (Doomed));
 
    -------------------
@@ -278,16 +290,14 @@ package body Defol_Treemap is
    -------------------
 
    function Fully_Matched (This : Folder_Ptr) return Boolean
-   is (not This.Incomplete
-       and then This.Usage (Unmatched) = 0
-       and then Size (This) > 0);
+   is (This.Usage (Unmatched).Files = 0 and then Total (This).Files > 0);
 
    ------------------
    -- Fully_Doomed --
    ------------------
 
    function Fully_Doomed (This : Folder_Ptr) return Boolean
-   is (Fully_Matched (This) and then This.Usage (Kept) = 0);
+   is (Fully_Matched (This) and then This.Usage (Kept).Files = 0);
 
    --------------
    -- Boxes_In --
@@ -299,6 +309,15 @@ package body Defol_Treemap is
 
       Files_Size : Bytes := 0;
 
+      --------------
+      -- Style_Of --
+      --------------
+
+      function Style_Of (Child : Folder_Ptr) return Styles
+      is (Name_Style (if Fully_Doomed (Child) then Doomed
+                      elsif Fully_Matched (Child) then Kept
+                      else Unmatched));
+
       -------------
       -- New_Box --
       -------------
@@ -306,10 +325,7 @@ package body Defol_Treemap is
       function New_Box (Child : Folder_Ptr) return Box is
          Result : Box :=
                     (Label  => To_Unbounded_String (Child.Name),
-                     Style  => Name_Style
-                       (if Fully_Doomed (Child) then Doomed
-                        elsif Fully_Matched (Child) then Kept
-                        else Unmatched),
+                     Style  => Style_Of (Child),
                      Folder => Child,
                      Size   => Size (Child),
                      others => <>);
@@ -324,8 +340,7 @@ package body Defol_Treemap is
                for Item of Result.Folder.Contents loop
                   if Item.Is_Folder
                     and then Size (Item.Folder) = Result.Size
-                    and then Fully_Matched (Item.Folder)
-                             = Fully_Matched (Child)
+                    and then Style_Of (Item.Folder) = Result.Style
                   then
                      Next := Item.Folder;
                   end if;
@@ -629,8 +644,8 @@ package body Defol_Treemap is
          if not Box.Files_Only
            and then not (Fully_Matched (Box.Folder)
                          and then Size (Box.Folder) in
-                           Box.Folder.Usage (Kept)
-                         | Box.Folder.Usage (Doomed))
+                           Box.Folder.Usage (Kept).Size
+                         | Box.Folder.Usage (Doomed).Size)
            and then Where.Width >= Nest_Width
            and then Where.Height >= Nest_Height
            and then (for some Item of Box.Folder.Contents =>

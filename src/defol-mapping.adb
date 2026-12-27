@@ -15,7 +15,7 @@ package body Defol.Mapping is
    --  Of the whole map. The maximum height is used when the actual height of
    --  the terminal is unknown.
 
-   Other_Rows : constant := 22;
+   Other_Rows : constant := 24;
    --  Lines for the heading, legend, closing report and shell prompt, so the
    --  whole map remains visible at the end.
 
@@ -43,6 +43,19 @@ package body Defol.Mapping is
 
       procedure Add_Item (Item : Item_Ptr) is
          Folder : Folder_Ptr;
+
+         ---------
+         -- Add --
+         ---------
+
+         procedure Add (To : Folder_Ptr) is
+         begin
+            Add_File (To,
+                      Bytes (Data_Size (Item)),
+                      Item.Outcome,
+                      Skipped => Fate (Item) = Skipped);
+         end Add;
+
       begin
          case Item.Kind is
             when Den.Directory =>
@@ -61,18 +74,12 @@ package body Defol.Mapping is
 
                Folders.Insert (Item, Folder);
 
-               if Item.Incomplete then
-                  Mark_Incomplete (Folder);
+               if Item.Skipped then
+                  Add (Folder); --  Stands for whatever is in it
                end if;
 
-            when Den.File =>
-               Add_File (Folders (Item.Parent),
-                         Bytes (Item.Size),
-                         Item.Outcome);
-
             when others =>
-               --  Links aren't compared
-               Mark_Incomplete (Folders (Item.Parent));
+               Add (Folders (Item.Parent));
          end case;
       end Add_Item;
 
@@ -104,24 +111,35 @@ package body Defol.Mapping is
       -- Print_Row --
       ---------------
 
-      procedure Print_Row (Key           : String;
-                           Title         : String;
-                           Left, Right   : Bytes;
-                           Approximately : Boolean := False)
-      is
-         function Column (Size : Bytes) return String
-         is (Ada.Strings.Fixed.Tail
-             ((if not Approximately then Image (Size)
-               elsif Size = 0 then "<1 B"
-               else "~" & Image (Size)),
-              12));
+      procedure Print_Row (Key, Title, Left, Right : String) is
       begin
          --  The key is always one character wide, but may have a different
          --  length due to its encoding or colors.
-         Print (Key & " " & Ada.Strings.Fixed.Head (Title, 24)
-                & Column (Left)
-                & (if Single_Root then "" else Column (Right)));
+         Print (Ada.Strings.Fixed.Trim
+                (Key & " " & Ada.Strings.Fixed.Head (Title, 24)
+                 & Left
+                 & (if Single_Root then "" else Right),
+                 Ada.Strings.Right));
       end Print_Row;
+
+      ---------------
+      -- Print_Row --
+      ---------------
+
+      procedure Print_Row (Key, Title : String; Left, Right : Amount) is
+      begin
+         Print_Row (Key, Title, Image (Left), Image (Right));
+      end Print_Row;
+
+      -----------
+      -- Scale --
+      -----------
+
+      function Scale (Folder : Folder_Ptr; Cells : Bytes) return String
+      is (Right ((if Size (Folder) < Cells
+                  then "<1 B"
+                  else "~" & Image (Size (Folder) / Cells)), Size_Width)
+          & (1 .. Files_Width => ' '));
 
       Width  : constant Positive :=
                  Integer'Max
@@ -168,6 +186,14 @@ package body Defol.Mapping is
          Print (Line (Map, Row));
       end loop;
 
+      if not Single_Root then
+         Print_Row (" ", "",
+                    Right ((if Target_Primary then "TARGET" else "KEEP"),
+                           Amount_Width),
+                    Right ((if Target_Primary then "KEEP" else "TARGET"),
+                           Amount_Width));
+      end if;
+
       for Status in Statuses loop
          Print_Row (Sample (Status, Mode),
                     (case Status is
@@ -176,12 +202,18 @@ package body Defol.Mapping is
                        when Doomed    => "matched, to be deleted"),
                     Usage (First) (Status),
                     Usage (Last) (Status));
+
+         if Status = Unmatched
+           and then Natural'Max (Skipped (First).Files,
+                                 Skipped (Last).Files) > 0
+         then
+            Print_Row (" ", "  of which skipped",
+                       Skipped (First), Skipped (Last));
+         end if;
       end loop;
-      Print_Row (" ", "total", Size (First), Size (Last));
+      Print_Row (" ", "total", Total (First), Total (Last));
       Print_Row (" ", "each character",
-                 Size (First) / Cells,
-                 Size (Last) / Cells,
-                 Approximately => True);
+                 Scale (First, Cells), Scale (Last, Cells));
       Print ("Fully duplicated folders: "
              & Sample_Name ("kept", Kept, Mode) & " "
              & Sample_Name ("to be deleted", Doomed, Mode));

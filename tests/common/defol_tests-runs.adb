@@ -1,5 +1,3 @@
-with AAA.Strings;
-
 with Ada.Command_Line;
 with Ada.Directories;
 with Ada.Streams.Stream_IO;
@@ -54,6 +52,14 @@ package body Defol_Tests.Runs is
    overriding procedure Finalize (This : in out Sandbox) is
    begin
       if This.Path /= "" then
+         for Pipe of This.Pipes loop
+            --  Delete_Tree refuses to delete them
+            declare
+               Unused : Boolean;
+            begin
+               OS.Delete_File (Pipe, Unused);
+            end;
+         end loop;
          Dirs.Set_Directory (Bin_Dir);
          Dirs.Delete_Tree (To_String (This.Path));
          This.Path := Null_Unbounded_String;
@@ -79,6 +85,27 @@ package body Defol_Tests.Runs is
       String'Write (Stream (File), Content);
       Close (File);
    end Add_File;
+
+   --------------
+   -- Add_Pipe --
+   --------------
+
+   function Add_Pipe (This : in out Sandbox;
+                      Path : String) return Boolean
+   is
+      Mkfifo  : OS.String_Access := OS.Locate_Exec_On_Path ("mkfifo");
+      Args    : OS.Argument_List := (1 => new String'(Path));
+      Success : Boolean := False;
+   begin
+      This.Enter;
+      if OS.Directory_Separator = '/' and then OS."/=" (Mkfifo, null) then
+         OS.Spawn (Mkfifo.all, Args, Success);
+         This.Pipes.Append (Path);
+      end if;
+      OS.Free (Mkfifo);
+      OS.Free (Args (1));
+      return Success;
+   end Add_Pipe;
 
    ------------
    -- Exists --
@@ -157,13 +184,36 @@ package body Defol_Tests.Runs is
    function Output (This : Sandbox) return String
    is (To_String (This.Output));
 
+   -------------
+   -- Printed --
+   -------------
+
+   function Printed (This : Sandbox; Words : String) return Boolean is
+      use AAA.Strings;
+
+      -------------
+      -- Squeeze --
+      -------------
+
+      function Squeeze (Text : String) return String
+      is (if Contains (Text, "  ")
+          then Squeeze (Replace (Text, "  ", " "))
+          else Trim (Text));
+
+   begin
+      return (for some Line of Vector'(Split (Replace (Output (This),
+                                                       "" & ASCII.CR, ""),
+                                              ASCII.LF))
+              => Squeeze (Line) = Words);
+   end Printed;
+
    --------------
    -- Reported --
    --------------
 
    function Reported (This   : in out Sandbox;
                       Path   : String := "";
-                      Action : String := "") return Natural
+                      Word   : String := "") return Natural
    is
       use AAA.Strings;
 
@@ -189,7 +239,8 @@ package body Defol_Tests.Runs is
 
             if Line /= ""
               and then
-                (Action = "" or else Contains (Line, " " & Action & " "))
+                (Word = ""
+                 or else Contains (String'(" " & Line), " " & Word & " "))
               and then
                 (Path = ""
                  or else Has_Suffix

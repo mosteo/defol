@@ -114,6 +114,9 @@ very high overlap, but not 100%.
 In consequence, a 100% overlap means two folders contain exactly the same files
 with the same names.
 
+Links and special files (pipes, devices...) never match anything else, so a
+folder that contains any of them can't have a 100% overlap.
+
 The possible outcomes in a match set for folders are:
 
 - **Dir_In_Primary_Tree**: A folder in the primary tree (first path given)
@@ -130,6 +133,39 @@ Debug output can be enabled by defining the `DEFOL_DEBUG` environment variable,
 e.g.: `DEFOL_DEBUG= ../bin/defol`. Slightly less verbose output can be enabled
 by defining the `DEFOL_VERBOSE` environment variable.
 
+## What Would Remain
+
+The report lists only duplicates. To decide if a folder is redundant, use these
+options, which refer to the trees where deletions would happen:
+
+- `--summary` prints a table with a row per folder, up to `--summary-depth`
+  levels (1 by default). Rows include everything below each folder, and the
+  ones with more unmatched data go first.
+- `--list-unmatched` adds the files that would remain to the report, after the
+  matches, with these kinds:
+  - **Unmatched_In_Primary_Tree**, **Unmatched_In_Another_Tree**: no identical
+    file was found that allows deleting it.
+  - **Skipped_In_Primary_Tree**, **Skipped_In_Another_Tree**: it was not
+    compared. These are files excluded by `--min-size` (by default, empty
+    ones) or `--max-size`, links, special files, and anything unreadable.
+
+```
+$ defol --summary photos usb
+
+Summary of TARGET: /home/user/usb
+        Total          Matched        Unmatched          Skipped
+  size  files      size  files      size  files      size  files  ratio  folder
+2.0 GB   2100  512.0 MB    400    1.5 GB   1700       0 B      0    25%  old
+5.0 GB   5003    5.0 GB   5000       0 B      0       0 B      3    99%  dcim
+7.0 GB   7103    5.5 GB   5400    1.5 GB   1700       0 B      3    78%  TOTAL
+```
+
+Everything counted as matched would be deleted, and all the rest would remain.
+The ratio is the matched portion of the data, rounded down. It is 100% only if
+nothing would remain in the folder, not even skipped files, so anything else is
+at most 99%. Links, special files and unreadable folders count as one file
+without data.
+
 ## Visual Map
 
 With `--map`, `defol` draws a map of the duplicated data once matching ends.
@@ -143,9 +179,11 @@ Map of /home/user/photos
 |............==||=============||############|
 |======........||=============||############|
 +--------------++-------------++------------+
-. unmatched                      150.0 MB
-= matched, kept                  260.0 MB
-# matched, to be deleted         190.0 MB
+. unmatched                 150.0 MB     90
+    of which skipped             0 B      2
+= matched, kept             260.0 MB    131
+# matched, to be deleted    190.0 MB     87
+  total                     600.0 MB    308
 ```
 
 - With one folder, the map shows the duplicates within it.
@@ -153,11 +191,14 @@ Map of /home/user/photos
   usual, the first one is kept and deletions would happen in the second one.
   Use `-p`/`--target-primary` to reverse this.
 
-The names of fully duplicated folders are highlighted: `#name#` when all of its
-data would be deleted, `=name=` otherwise. Folders with symbolic links, special
-files or unreadable entries are never considered fully duplicated, but empty
-files are ignored. Files not compared because of `--min-size` or `--max-size`
-are shown as unmatched. A box named `+N` groups N folders that are too small to
+The legend shows the size and number of files in each state, for each folder.
+Skipped files are those that were not compared, as described in the previous
+section. They are drawn as unmatched, because they would remain.
+
+The names of fully duplicated folders are highlighted: `#name#` when everything
+in them would be deleted, `=name=` otherwise. This requires that all files have
+a match, so a single link, special file or empty file is enough to prevent it.
+A box named `+N` groups N folders that are too small to
 be shown separately.
 
 In a terminal, the map uses colors and Unicode characters. When redirected, or

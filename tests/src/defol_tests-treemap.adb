@@ -89,7 +89,7 @@ procedure Defol_Tests.Treemap is
       Add_File (Y2021, 60, Unmatched);
       Add_File (Y2019, 200, Kept);
       Add_File (Backup, 190, Doomed);
-      Add_File (Backup, 0, Unmatched); --  Without effect, as it is empty
+      Add_File (Backup, 0, Doomed); --  Not drawn, as it is empty
 
       Assert_Equal
         (Render (Root, 45, 4),
@@ -98,13 +98,20 @@ procedure Defol_Tests.Treemap is
          "|======........||=============||############|" & LF &
          "+--------------++-------------++------------+" & LF);
       Assert (Size (Root) = 600);
-      Assert (Usage (Root) = (Unmatched => 150, Kept => 260, Doomed => 190));
+      Assert (Usage (Root) = (Unmatched => (150, 2),
+                              Kept      => (260, 2),
+                              Doomed    => (190, 2)));
+      Assert (Total (Root) = (600, 6));
+      Assert (Skipped (Root) = (0, 0));
       Assert (not Fully_Matched (Root));
       Assert (Fully_Matched (Y2019) and then not Fully_Doomed (Y2019));
       Assert (Fully_Doomed (Backup));
 
-      --  Something that isn't a file spoils the folder, but not its siblings
-      Mark_Incomplete (Backup);
+      --  Anything unmatched spoils the folder, even if it has no data, but not
+      --  its siblings.
+      Add_File (Backup, 0, Unmatched, Skipped => True);
+      Assert (Skipped (Root) = (0, 1));
+      Assert (Usage (Root) (Unmatched) = (150, 3));
       Assert (not Fully_Matched (Backup));
       Assert (Contains (Render (Root, 45, 4), "+backup-"));
       Assert (Contains (Render (Root, 45, 4), "+=2019=-"));
@@ -138,7 +145,7 @@ procedure Defol_Tests.Treemap is
       end;
 
       --  Links in the outer folder don't affect the inner one
-      Mark_Incomplete (Outer);
+      Add_File (Outer, 0, Unmatched, Skipped => True);
       declare
          Text : constant String := Render (Root, 60, 16);
       begin

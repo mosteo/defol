@@ -21,6 +21,7 @@ with Defol.Deleting;
 with Defol.Enumerating;
 with Defol.Mapping;
 with Defol.Matching;
+with Defol.Summary;
 with Defol_Terminal;
 with Defol_Treemap;
 
@@ -55,6 +56,9 @@ is
    Switch_Now          : constant String := "now";
    Switch_Namesake     : constant String := "namesake";
    Switch_Same_Path    : constant String := "same-path";
+   Switch_Summary      : constant String := "summary";
+   Switch_Summary_Depth  : constant String := "summary-depth";
+   Switch_List_Unmatched : constant String := "list-unmatched";
    Switch_Jobs         : constant String := "jobs";
    Switch_Map          : constant String := "map";
    Switch_Map_Style    : constant String := "map-style";
@@ -212,6 +216,29 @@ begin
                                   & " (default: 0, as many as CPUs)");
 
    AP.Add_Option (Make_Boolean_Option (False),
+                  Name         => Switch_Summary,
+                  Long_Option  => "summary",
+                  Usage        => "Print a table with the matched and"
+                                  & " remaining data in the folders where"
+                                  & " deletions"
+                                  & " would happen (requires multiple"
+                                  & " roots)");
+
+   AP.Add_Option (Make_Positive_Option (1),
+                  Name         => Switch_Summary_Depth,
+                  Long_Option  => "summary-depth",
+                  Usage        => "Levels of folders in the summary"
+                                  & " (default: 1)");
+
+   AP.Add_Option (Make_Boolean_Option (False),
+                  Name         => Switch_List_Unmatched,
+                  Long_Option  => "list-unmatched",
+                  Usage        => "Include in the report the files without a"
+                                  & " match, or not compared, in the folders"
+                                  & " where deletions would happen (requires"
+                                  & " multiple roots)");
+
+   AP.Add_Option (Make_Boolean_Option (False),
                   Name         => Switch_Map,
                   Long_Option  => "map",
                   Usage        => "Draw a map of the duplicated data in one"
@@ -328,6 +355,10 @@ begin
         AP.Boolean_Value (Switch_Same_Path);
       Jobs_Mode : constant Natural :=
         AP.Integer_Value (Switch_Jobs);
+      Summary_Mode : constant Boolean :=
+        AP.Boolean_Value (Switch_Summary);
+      List_Unmatched_Mode : constant Boolean :=
+        AP.Boolean_Value (Switch_List_Unmatched);
       Map_Mode : constant Boolean :=
         AP.Boolean_Value (Switch_Map);
 
@@ -519,6 +550,15 @@ begin
          end if;
       end if;
 
+      --  Validate: these refer to the trees where deletions would happen
+      if Natural (Valid_Roots.Length) < 2 then
+         if Summary_Mode then
+            Error_Exit ("--summary requires multiple roots");
+         elsif List_Unmatched_Mode then
+            Error_Exit ("--list-unmatched requires multiple roots");
+         end if;
+      end if;
+
       --  Validate: --map is only for viewing, and needs one or two folders
       if Map_Mode then
          if Delete_Files_Mode or else Delete_Dirs_Mode or else Dewit_Mode
@@ -655,6 +695,10 @@ begin
 
       Logger.Completed ("Matching finished");
 
+      if List_Unmatched_Mode then
+         Pending_Items.Report_Remaining;
+      end if;
+
       --  Ensure report file is properly closed
       Pending_Items.Finalize_Report_File;
 
@@ -695,6 +739,15 @@ begin
             end if;
          end if;
       end Deletions;
+
+      if Summary_Mode then
+         declare
+            package Defol_Summary is new Defol_Instance.Summary;
+         begin
+            Defol_Summary.Print_Summary
+              (Depth => AP.Integer_Value (Switch_Summary_Depth));
+         end;
+      end if;
 
       if Map_Mode then
          declare

@@ -77,12 +77,18 @@ package Defol with Elaborate_Body is
                         Matched_In_Primary_Tree,
                         Starter_In_Another_Tree,
                         Sibling_In_Another_Tree,
-                        Matched_In_Another_Tree);
+                        Matched_In_Another_Tree,
+                        Unmatched_In_Primary_Tree,
+                        Unmatched_In_Another_Tree,
+                        Skipped_In_Primary_Tree,
+                        Skipped_In_Another_Tree);
 
    --  Match_Kind applies per file of match, so some of those are exclusive:
    --  there can only be one starter, be it in primary tree or not. This way we
    --  can know if an original exists in the primary tree. Siblings are in the
-   --  same folder as the starter, matched are in any other place.
+   --  same folder as the starter, matched are in any other place. Unmatched
+   --  and skipped files are not part of any match, and are reported only on
+   --  demand.
 
    --  If the objective is to delete duplicates, starters should never be
    --  deleted.
@@ -167,8 +173,9 @@ package Defol with Elaborate_Body is
       Outcome : Defol_Treemap.Statuses := Defol_Treemap.Unmatched;
       --  For files, set when their match set is reported
 
-      Incomplete : Boolean := False;
-      --  For folders, when some entry in it could not be examined
+      Skipped : Boolean := False;
+      --  True if not compared: files out of size limits or unreadable, links,
+      --  special files, and folders that could not be enumerated.
    end record;
 
    function Same_Contents (L, R : Item_Ptr) return Boolean;
@@ -180,6 +187,27 @@ package Defol with Elaborate_Body is
    function New_File (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr;
 
    function New_Link (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr;
+
+   function New_Other (Path   : Den.Path;
+                       Kind   : Den.Kinds;
+                       Parent : Item_Ptr) return Item_Ptr;
+   --  For special files and those that can't be identified
+
+   function Data_Size (Item : Item_Ptr) return Sizes;
+   --  The size for files, and 0 for anything else
+
+   function Relative_Path (Item : Item_Ptr) return String;
+   --  Path relative to its root; empty for the root itself
+
+   type Fates is (Matched,   -- It would be deleted
+                  Unmatched, -- It would remain
+                  Skipped);  -- It would remain, but it was not compared
+
+   function Fate (Item : Item_Ptr) return Fates;
+   --  To be used once matching is complete
+
+   function Is_Target (Item : Item_Ptr) return Boolean;
+   --  True if it is in a tree where deletions happen, with multiple roots
 
    function Larger (L, R : Item_Ptr) return Boolean;
 
@@ -403,6 +431,9 @@ package Defol with Elaborate_Body is
       --  be reported.
 
       procedure Register_Match (First, Second : Item_Ptr);
+
+      procedure Report_Remaining;
+      --  Report the files in target trees that aren't part of any match
 
       procedure Finalize_Report_File;
       --  Closes the report file if open

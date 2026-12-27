@@ -463,59 +463,96 @@ package body Defol is
       return Id;
    end Next_Item_Id;
 
-   -------------
-   -- New_Dir --
-   -------------
+   --------------
+   -- New_Item --
+   --------------
 
-   function New_Dir (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr
+   function New_Item (Path   : Den.Path;
+                      Kind   : Den.Kinds;
+                      Size   : Sizes;
+                      Parent : Item_Ptr) return Item_Ptr
    is (new Item'
          (Len     => Path'Length,
           Id      => Next_Item_Id,
-          Kind    => Directory,
+          Kind    => Kind,
           Path    => Path,
-          Size    => 0,
+          Size    => Size,
           Start   => <>,
           Ending  => <>,
           Hash    => <>,
           Parent  => Parent,
           Root    => (if Parent = null then null else Parent.Root),
+          Skipped => Kind not in File | Directory,
           others  => <>));
+
+   -------------
+   -- New_Dir --
+   -------------
+
+   function New_Dir (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr
+   is (New_Item (Path, Directory, 0, Parent));
 
    --------------
    -- New_File --
    --------------
 
    function New_File (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr
-   is (new Item'
-         (Len     => Path'Length,
-          Id      => Next_Item_Id,
-          Kind    => File,
-          Path    => Path,
-          Size    => Ada.Directories.Size (Path),
-          Start   => <>,
-          Ending  => <>,
-          Hash    => <>,
-          Parent  => Parent,
-          Root    => (if Parent = null then null else Parent.Root),
-          others  => <>));
+   is (New_Item (Path, File, Ada.Directories.Size (Path), Parent));
 
    --------------
    -- New_Link --
    --------------
 
    function New_Link (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr
-   is (new Item'
-         (Len     => Path'Length,
-          Id      => Next_Item_Id,
-          Kind    => Softlink,
-          Path    => Path,
-          Size    => Ada.Directories.File_Size (Den.Target_Length (Path)),
-          Start   => <>,
-          Ending  => <>,
-          Hash    => <>,
-          Parent  => Parent,
-          Root    => (if Parent = null then null else Parent.Root),
-          others  => <>));
+   is (New_Item (Path, Softlink, Sizes (Den.Target_Length (Path)), Parent));
+
+   ---------------
+   -- New_Other --
+   ---------------
+
+   function New_Other (Path   : Den.Path;
+                       Kind   : Den.Kinds;
+                       Parent : Item_Ptr) return Item_Ptr
+   is (New_Item (Path, Kind, 0, Parent));
+
+   ---------------
+   -- Data_Size --
+   ---------------
+
+   function Data_Size (Item : Item_Ptr) return Sizes
+   is (if Item.Kind = File then Item.Size else 0);
+
+   -------------------
+   -- Relative_Path --
+   -------------------
+
+   function Relative_Path (Item : Item_Ptr) return String
+   is (Item.Path (Item.Path'First + Item.Root.Path'Length + 1
+                  .. Item.Path'Last));
+   --  The extra 1 is for the separator
+
+   ----------
+   -- Fate --
+   ----------
+
+   function Fate (Item : Item_Ptr) return Fates is
+      use all type Defol_Treemap.Statuses;
+   begin
+      return (case Item.Outcome is
+                 when Doomed        => Matched,
+                 when Kept          => Unmatched,
+                 when Defol_Treemap.Unmatched =>
+                   (if Item.Skipped then Skipped else Unmatched));
+   end Fate;
+
+   ---------------
+   -- Is_Target --
+   ---------------
+
+   function Is_Target (Item : Item_Ptr) return Boolean
+   is (if Target_Primary
+       then Item.Root = First_Root
+       else Item.Root /= First_Root);
 
    ---------------------------
    -- Select_Reference_Item --
@@ -588,8 +625,7 @@ package body Defol is
 
    function Pairing_Key (Item : Item_Ptr) return String
    is (if Same_Path then
-          Item.Path (Item.Path'First + Item.Root.Path'Length
-                     .. Item.Path'Last)
+          Relative_Path (Item)
        elsif Namesake then
           Den.Simple_Name (Item.Path)
        else
@@ -653,23 +689,8 @@ package body Defol is
             return True;
          end if;
 
-         --  In multi-tree mode with Target_Primary:
-         --  Only delete files IN the primary tree
-         if Target_Primary then
-            if First_Root /= null and then Item.Root = First_Root then
-               return True;
-            end if;
-            return False;
-         end if;
-
-         --  In multi-tree mode without Target_Primary:
-         --  Only delete files NOT in the primary tree
-         if First_Root /= null and then Item.Root /= First_Root then
-            return True;
-         end if;
-
-         --  Default: don't delete (safety)
-         return False;
+         --  In multi-tree mode, only delete files in target trees
+         return Is_Target (Item);
       end Should_Delete_File;
 
       -------------------------
@@ -682,10 +703,6 @@ package body Defol is
          Dir_Ratio   : Overlap_Ratio)
          return Boolean
       is
-         Dir_In_Primary   : constant Boolean :=
-           First_Root /= null and then Dir.Root = First_Root;
-         Other_In_Primary : constant Boolean :=
-           First_Root /= null and then Other_Dir.Root = First_Root;
       begin
          --  Never delete directories in single-root mode
          if Single_Root then
@@ -697,15 +714,8 @@ package body Defol is
             return False;
          end if;
 
-         --  In Target_Primary mode: delete if dir is in primary and
-         --  other is outside primary
-         if Target_Primary then
-            return Dir_In_Primary and then not Other_In_Primary;
-         end if;
-
-         --  In normal mode: delete if dir is outside primary and
-         --  other is in primary
-         return not Dir_In_Primary and then Other_In_Primary;
+         --  Delete if dir is in a target tree and other is in a kept tree
+         return Is_Target (Dir) and then not Is_Target (Other_Dir);
       end Should_Delete_Dir;
 
       -----------------------
@@ -738,6 +748,60 @@ package body Defol is
             end;
          end if;
       end Write_To_Report_File;
+
+      ---------------
+      -- File_Line --
+      ---------------
+
+      function File_Line (Kind   : Match_Kinds;
+                          Doomed : Boolean;
+                          Id     : Positive;
+                          Item   : Item_Ptr) return String
+      is (Kind'Image
+          & (if Doomed then " dele" else " keep")
+          & Id'Image
+          & Data_Size (Item)'Image
+          & " " & Item.Path);
+
+      ----------------------
+      -- Report_Remaining --
+      ----------------------
+
+      procedure Report_Remaining is
+
+         ------------
+         -- Report --
+         ------------
+
+         procedure Report (Item : Item_Ptr) is
+            use type Defol_Treemap.Statuses;
+         begin
+            --  Folders matter only when their contents are unknown. Files
+            --  kept after being matched are already in the report.
+
+            if Is_Target (Item)
+              and then (Item.Kind /= Directory or else Item.Skipped)
+              and then Item.Outcome = Defol_Treemap.Unmatched
+            then
+               Write_To_Report_File
+                 (File_Line
+                    (Kind   =>
+                       (if Fate (Item) = Skipped
+                        then (if Target_Primary
+                              then Skipped_In_Primary_Tree
+                              else Skipped_In_Another_Tree)
+                        else (if Target_Primary
+                              then Unmatched_In_Primary_Tree
+                              else Unmatched_In_Another_Tree)),
+                     Doomed => False,
+                     Id     => Item.Id,
+                     Item   => Item));
+            end if;
+         end Report;
+
+      begin
+         Defol.Items.Iterate (Report'Access);
+      end Report_Remaining;
 
       -------------------------
       -- Finalize_Report_File --
@@ -823,14 +887,9 @@ package body Defol is
                      Kind : constant Match_Kinds := Compute_Match_Kind (Item);
                      Doomed : constant Boolean :=
                        Should_Delete_File (Item, Reference_Item);
-                     Action : constant String :=
-                       (if Doomed then " dele" else " keep");
                      Match_Line : constant String :=
-                       Kind'Image
-                       & Action
-                       & M.Members.First_Element.Id'Image
-                       & Item.Size'Image
-                       & " " & Item.Path;
+                       File_Line (Kind, Doomed,
+                                  M.Members.First_Element.Id, Item);
                   begin
                      if Kind = K then
                         Item.Outcome :=
@@ -1239,6 +1298,7 @@ package body Defol is
          --  Skip files below Min_Size
          if Item.Size < Sizes (Min_Size) then
             Files_Below_Min_Size := Files_Below_Min_Size + 1;
+            Item.Skipped := True;
             Logger.Debug ("Skipping file below Min_Size:"
                    & Item.Path & " (" & Item.Size'Image & ")");
             return;
@@ -1247,6 +1307,7 @@ package body Defol is
          --  Skip files above Max_Size
          if Max_Size > 0 and then Item.Size > Sizes (Max_Size) then
             Files_Above_Max_Size := Files_Above_Max_Size + 1;
+            Item.Skipped := True;
             Logger.Debug ("Skipping file above Max_Size:"
                    & Item.Path & " (" & Item.Size'Image & ")");
             return;
@@ -1911,31 +1972,35 @@ package body Defol is
 
    end Pending_Items;
 
-   -------------------------------
+   -----------
+   -- Ratio --
+   -----------
+
+   function Ratio (Dir : Item_Ptr; Overlap : Sizes) return Overlap_Ratio
+   is (if Dir.Size = 0 then
+          0.0
+       elsif Dir.Skipped then
+          --  There may be something else in it that we couldn't see
+          Overlap_Ratio'Min (Sizes_To_Ratio (Overlap, Dir.Size),
+                             Overlap_Ratio'Pred (1.0))
+       else
+          Sizes_To_Ratio (Overlap, Dir.Size));
+
+   -------------------------
    -- Dir_1_Overlap_Ratio --
-   -------------------------------
+   -------------------------
 
    function Dir_1_Overlap_Ratio
-     (Overlap : Overlapping_Items) return Overlap_Ratio is
-   begin
-      return (if Overlap.Dir_1.Size > 0
-              then Sizes_To_Ratio (Overlap.Dir_1_Overlap,
-                                   Overlap.Dir_1.Size)
-              else 0.0);
-   end Dir_1_Overlap_Ratio;
+     (Overlap : Overlapping_Items) return Overlap_Ratio
+   is (Ratio (Overlap.Dir_1, Overlap.Dir_1_Overlap));
 
-   -------------------------------
+   -------------------------
    -- Dir_2_Overlap_Ratio --
-   -------------------------------
+   -------------------------
 
    function Dir_2_Overlap_Ratio
-     (Overlap : Overlapping_Items) return Overlap_Ratio is
-   begin
-      return (if Overlap.Dir_2.Size > 0
-              then Sizes_To_Ratio (Overlap.Dir_2_Overlap,
-                                   Overlap.Dir_2.Size)
-              else 0.0);
-   end Dir_2_Overlap_Ratio;
+     (Overlap : Overlapping_Items) return Overlap_Ratio
+   is (Ratio (Overlap.Dir_2, Overlap.Dir_2_Overlap));
 
    -------------------------------
    -- Largest_Overlap_Ratio --
@@ -2005,6 +2070,7 @@ package body Defol is
 
                      --  Mark as unreadable
                      State := Unreadable;
+                     Parent.Skipped := True;
 
                      --  Count as unreadable file
                      Pending_Items.Count_Unreadable_File;
@@ -2107,6 +2173,7 @@ package body Defol is
                      --  Set empty result on error
                      Len := 0;
                      State := Unreadable;
+                     Parent.Skipped := True;
 
                      --  Count as unreadable file
                      Pending_Items.Count_Unreadable_File;
@@ -2165,11 +2232,6 @@ package body Defol is
 
       procedure Add (Path : Den.Path; Item : Item_Ptr) is
       begin
-         if Kind (Path) not in File | Softlink | Directory then
-            Logger.Error ("Cannot use path of kind " & Kind (Path)'Image
-                   & ": " & Path);
-         end if;
-
          Map.Insert (Path, Item);
 
          --  Propagate size to parents. This is very inefficient and it

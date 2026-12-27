@@ -21,7 +21,15 @@ package Defol_Treemap is
 
    subtype Bytes is Long_Long_Integer range 0 .. Long_Long_Integer'Last;
 
-   type Status_Bytes is array (Statuses) of Bytes;
+   type Amount is record
+      Size  : Bytes   := 0;
+      Files : Natural := 0;
+   end record;
+
+   function "+" (L, R : Amount) return Amount
+   is (L.Size + R.Size, L.Files + R.Files);
+
+   type Status_Amounts is array (Statuses) of Amount;
 
    -----------
    -- Trees --
@@ -34,26 +42,32 @@ package Defol_Treemap is
    function New_Folder (Name   : String;
                         Parent : Folder_Ptr := null) return Folder_Ptr;
 
-   procedure Add_File (Parent : Folder_Ptr;
-                       Size   : Bytes;
-                       Status : Statuses);
-   --  Files should be added in the order in which they are to be drawn. Empty
-   --  files are ignored.
+   procedure Add_File (Parent  : Folder_Ptr;
+                       Size    : Bytes;
+                       Status  : Statuses;
+                       Skipped : Boolean := False)
+     with Pre => not Skipped or else Status = Unmatched;
+   --  Files should be added in the order in which they are to be drawn. Files
+   --  without data aren't drawn, but they are counted. Skipped is for those
+   --  that were not compared, which are counted also separately. Anything that
+   --  isn't a regular file can be added as a skipped file without data.
 
-   procedure Mark_Incomplete (This : Folder_Ptr);
-   --  Say that there is something else in the folder besides regular files, so
-   --  neither it nor its ancestors can be said to be fully duplicated.
+   function Usage (This : Folder_Ptr) return Status_Amounts;
+   --  In the folder and below, by status
 
-   function Usage (This : Folder_Ptr) return Status_Bytes;
-   --  Data in the folder and below, by status
+   function Skipped (This : Folder_Ptr) return Amount;
+   --  Portion of the unmatched files that were not compared
 
-   function Size (This : Folder_Ptr) return Bytes;
-   --  All data in the folder and below
+   function Total (This : Folder_Ptr) return Amount;
+   --  Everything in the folder and below
+
+   function Size (This : Folder_Ptr) return Bytes is (Total (This).Size);
 
    subtype Matched_Statuses is Statuses range Kept .. Doomed;
 
    function Fully_Matched (This : Folder_Ptr) return Boolean;
-   --  True when all the data in the folder and below exists elsewhere
+   --  True when all the files in the folder and below exist elsewhere,
+   --  including those without data.
 
    function Fully_Doomed (This : Folder_Ptr) return Boolean;
    --  True when, besides, all of it is to be deleted
@@ -105,6 +119,16 @@ package Defol_Treemap is
    function Image (Size : Bytes) return String;
    --  With the most appropriate unit
 
+   Size_Width   : constant := 10;
+   Files_Width  : constant := 7;
+   Amount_Width : constant := Size_Width + Files_Width;
+
+   function Right (Text : String; Width : Positive) return String;
+   --  Align to the right, without ever truncating nor joining columns
+
+   function Image (This : Amount) return String;
+   --  Two aligned columns with the above widths
+
 private
 
    use Ada.Strings.Unbounded;
@@ -128,8 +152,8 @@ private
       Name       : String (1 .. Length);
       Parent     : Folder_Ptr;
       Contents   : Content_Vectors.Vector;
-      Usage      : Status_Bytes := (others => 0); --  Including subfolders
-      Incomplete : Boolean := False;              --  Including subfolders
+      Usage      : Status_Amounts; --  Including subfolders
+      Skipped    : Amount;         --  Including subfolders
    end record;
 
    type Styles is (Blank,

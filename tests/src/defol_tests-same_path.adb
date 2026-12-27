@@ -11,26 +11,6 @@ procedure Defol_Tests.Same_Path is
 
    Box : Runs.Sandbox;
 
-   ---------------
-   -- Check_Row --
-   ---------------
-
-   procedure Check_Row (Key, Left, Right : String) is
-      --  Of the legend of the map
-   begin
-      for Line of Vector'(Split (Box.Output, ASCII.LF)) loop
-         if Has_Prefix (Line, Key) and then Contains (Line, Left & " ")
-           and then Has_Suffix (Trim (Line), " " & Right)
-         then
-            return;
-         end if;
-      end loop;
-
-      raise Program_Error with
-        "Missing in map: " & Key & " " & Left & " " & Right & ASCII.LF
-        & Box.Output;
-   end Check_Row;
-
 begin
    Box.Add_File ("keep/a/x", Data);
    Box.Add_File ("keep/a/changed", Data);
@@ -75,9 +55,9 @@ begin
    --  Map
 
    Box.Run ("--map --same-path keep target");
-   Check_Row (".", "13 B", "26 B");
-   Check_Row ("=", "13 B", "0 B");
-   Check_Row ("#", "0 B", "13 B");
+   Assert (Box.Printed (". unmatched 13 B 1 26 B 2"));
+   Assert (Box.Printed ("= matched, kept 13 B 1 0 B 0"));
+   Assert (Box.Printed ("# matched, to be deleted 0 B 0 13 B 1"));
 
    --  Outsiders
 

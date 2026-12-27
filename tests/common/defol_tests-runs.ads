@@ -1,3 +1,5 @@
+private with AAA.Strings;
+
 private with Ada.Finalization;
 private with Ada.Strings.Unbounded;
 
@@ -16,6 +18,11 @@ package Defol_Tests.Runs is
                        Content : String);
    --  Creates also any missing parent folders
 
+   function Add_Pipe (This : in out Sandbox;
+                      Path : String) return Boolean;
+   --  Create a named pipe in an existing folder. Returns False if they aren't
+   --  supported.
+
    function Exists (This : in out Sandbox; Path : String) return Boolean;
 
    function Run (This      : in out Sandbox;
@@ -30,11 +37,15 @@ package Defol_Tests.Runs is
    function Output (This : Sandbox) return String;
    --  Everything printed by the last run
 
+   function Printed (This : Sandbox; Words : String) return Boolean;
+   --  True if there is a line in the output of the last run with exactly these
+   --  words, no matter the spaces between them.
+
    function Reported (This   : in out Sandbox;
                       Path   : String := "";
-                      Action : String := "") return Natural;
+                      Word   : String := "") return Natural;
    --  Number of lines in the report for the given file or folder and with the
-   --  given action (keep/dele). When empty, any of them is good.
+   --  given word (e.g. keep/dele, or the kind). When empty, any is good.
 
 private
 
@@ -43,6 +54,7 @@ private
    type Sandbox is new Ada.Finalization.Limited_Controlled with record
       Path   : Unbounded_String; --  Absolute
       Output : Unbounded_String;
+      Pipes  : AAA.Strings.Vector;
    end record;
 
    overriding procedure Finalize (This : in out Sandbox);
