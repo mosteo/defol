@@ -1,0 +1,154 @@
+private with Ada.Containers.Vectors;
+private with Ada.Strings.Unbounded;
+
+package Defol_Treemap is
+
+   --  Draws treemaps with text characters. A treemap shows folders as boxes
+   --  with an area proportional to their size, filled according to what would
+   --  happen to the data in them.
+
+   --  This is independent of the generic Defol so it can be used without
+   --  launching its tasks.
+
+   type Modes is
+     (Plain, --  Pure ASCII, no colors
+      ANSI); --  Colors and Unicode blocks
+
+   type Statuses is
+     (Unmatched, --  Not found elsewhere, or not compared
+      Kept,      --  Found elsewhere, but not to be deleted
+      Doomed);   --  Found elsewhere and to be deleted
+
+   subtype Bytes is Long_Long_Integer range 0 .. Long_Long_Integer'Last;
+
+   type Status_Bytes is array (Statuses) of Bytes;
+
+   -----------
+   -- Trees --
+   -----------
+
+   type Folder (<>) is limited private;
+
+   type Folder_Ptr is access Folder;
+
+   function New_Folder (Name   : String;
+                        Parent : Folder_Ptr := null) return Folder_Ptr;
+
+   procedure Add_File (Parent : Folder_Ptr;
+                       Size   : Bytes;
+                       Status : Statuses);
+   --  Files should be added in the order in which they are to be drawn. Empty
+   --  files are ignored.
+
+   procedure Mark_Incomplete (This : Folder_Ptr);
+   --  Say that there is something else in the folder besides regular files, so
+   --  neither it nor its ancestors can be said to be fully duplicated.
+
+   function Usage (This : Folder_Ptr) return Status_Bytes;
+   --  Data in the folder and below, by status
+
+   function Size (This : Folder_Ptr) return Bytes;
+   --  All data in the folder and below
+
+   subtype Matched_Statuses is Statuses range Kept .. Doomed;
+
+   function Fully_Matched (This : Folder_Ptr) return Boolean;
+   --  True when all the data in the folder and below exists elsewhere
+
+   function Fully_Doomed (This : Folder_Ptr) return Boolean;
+   --  True when, besides, all of it is to be deleted
+
+   -------------
+   -- Drawing --
+   -------------
+
+   Min_Width  : constant := 5;
+   Min_Height : constant := 3;
+   --  Of a box
+
+   type Canvas (Width, Height : Positive;
+                Mode          : Modes) is limited private;
+
+   procedure Draw (This   : in out Canvas;
+                   Root   : Folder_Ptr;
+                   X, Y   : Positive;
+                   Width  : Positive;
+                   Height : Positive)
+     with Pre => Width >= Min_Width
+     and then Height >= Min_Height
+     and then X + Width - 1 <= This.Width
+     and then Y + Height - 1 <= This.Height;
+   --  Draw the contents of Root in the given area. The root itself doesn't
+   --  get a box.
+
+   function Line (This : Canvas; Row : Positive) return String
+     with Pre => Row <= This.Height;
+   --  UTF-8 and with ANSI sequences, or plain ASCII, depending on the mode
+
+   -------------
+   -- Legends --
+   -------------
+
+   function Sample (Status : Statuses; Mode : Modes) return String;
+   --  How data with this status is drawn
+
+   function Sample_Name (Name   : String;
+                         Status : Matched_Statuses;
+                         Mode   : Modes) return String;
+   --  How the name of a fully duplicated folder is drawn. Doomed is for the
+   --  ones in which everything is to be deleted.
+
+   function Printable (Text : String; Mode : Modes) return String;
+   --  Replace control and undecodable characters. In Plain mode, replace also
+   --  anything that isn't ASCII.
+
+   function Image (Size : Bytes) return String;
+   --  With the most appropriate unit
+
+private
+
+   use Ada.Strings.Unbounded;
+
+   type Segment is record
+      Size   : Bytes;
+      Status : Statuses;
+   end record;
+
+   type Content (Is_Folder : Boolean := False) is record
+      case Is_Folder is
+         when True  => Folder : Folder_Ptr;
+         when False => Files  : Segment;
+      end case;
+   end record;
+   --  Consecutive files with the same status are stored as a single segment
+
+   package Content_Vectors is new Ada.Containers.Vectors (Positive, Content);
+
+   type Folder (Length : Natural) is limited record
+      Name       : String (1 .. Length);
+      Parent     : Folder_Ptr;
+      Contents   : Content_Vectors.Vector;
+      Usage      : Status_Bytes := (others => 0); --  Including subfolders
+      Incomplete : Boolean := False;              --  Including subfolders
+   end record;
+
+   type Styles is (Blank,
+                   Border,
+                   Fill_Unmatched, Fill_Kept, Fill_Doomed,
+                   Name_Unmatched, Name_Kept, Name_Doomed);
+
+   type Cell is record
+      Text  : Unbounded_String := To_Unbounded_String (" ");
+      --  UTF-8. Empty when covered by a wide character in the previous cell.
+      Style : Styles := Blank;
+   end record;
+
+   type Cells is array (Positive range <>, Positive range <>) of Cell;
+
+   type Canvas (Width, Height : Positive;
+                Mode          : Modes) is limited
+   record
+      Cells : Defol_Treemap.Cells (1 .. Height, 1 .. Width);
+   end record;
+
+end Defol_Treemap;

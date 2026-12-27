@@ -1,0 +1,2 @@
+--  Used by the Alire test runner but unknown to GNAT
+pragma Ignore_Pragma (Alire_Test);

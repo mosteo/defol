@@ -11,6 +11,7 @@ project Defol_Tests is
    package Compiler is
       for Default_Switches ("Ada") use
         Defol_Tests_Config.Ada_Compiler_Switches;
+      for Local_Configuration_Pragmas use "defol_tests.adc";
    end Compiler;
 
    package Binder is

@@ -478,7 +478,8 @@ package body Defol is
           Ending  => <>,
           Hash    => <>,
           Parent  => Parent,
-          Root    => (if Parent = null then null else Parent.Root)));
+          Root    => (if Parent = null then null else Parent.Root),
+          others  => <>));
 
    --------------
    -- New_File --
@@ -495,7 +496,8 @@ package body Defol is
           Ending  => <>,
           Hash    => <>,
           Parent  => Parent,
-          Root    => (if Parent = null then null else Parent.Root)));
+          Root    => (if Parent = null then null else Parent.Root),
+          others  => <>));
 
    --------------
    -- New_Link --
@@ -512,7 +514,8 @@ package body Defol is
           Ending  => <>,
           Hash    => <>,
           Parent  => Parent,
-          Root    => (if Parent = null then null else Parent.Root)));
+          Root    => (if Parent = null then null else Parent.Root),
+          others  => <>));
 
    ---------------------------
    -- Select_Reference_Item --
@@ -604,6 +607,16 @@ package body Defol is
       begin
          --  Report directory overlaps now that all matching is complete
          if not Dir_Overlaps_Reported then
+            --  Sweep any sizes not yet reported (e.g. the smallest size group
+            --  whose last Done fired while generation was still in progress).
+            --  Doing it here ensures nobody sees matching as finished before
+            --  all matches are reported.
+            Sweep_Counts_Above (Sizes'First);
+            if not Pair_Counts_By_Size.Is_Empty then
+               Logger.Warning ("Pair_Counts_By_Size not empty at end:"
+                  & Pair_Counts_By_Size.Length'Image & " entries remaining");
+            end if;
+
             Report_Directory_Overlaps;
             Dir_Overlaps_Reported := True;
          end if;
@@ -803,10 +816,10 @@ package body Defol is
                for Item of M.Members loop
                   declare
                      Kind : constant Match_Kinds := Compute_Match_Kind (Item);
+                     Doomed : constant Boolean :=
+                       Should_Delete_File (Item, Reference_Item);
                      Action : constant String :=
-                       (if Should_Delete_File (Item, Reference_Item)
-                        then " dele"
-                        else " keep");
+                       (if Doomed then " dele" else " keep");
                      Match_Line : constant String :=
                        Kind'Image
                        & Action
@@ -815,6 +828,11 @@ package body Defol is
                        & " " & Item.Path;
                   begin
                      if Kind = K then
+                        Item.Outcome :=
+                          (if Doomed
+                           then Defol_Treemap.Doomed
+                           else Defol_Treemap.Kept);
+
                         --  Console output (respects log level)
                         Logger.Info (Match_Line);
                         --  File output (always)
@@ -879,8 +897,6 @@ package body Defol is
       -- Sweep_Counts_Above --
       ------------------------
 
-      --  Report and remove all Pair_Counts_By_Size entries with Key > Min_Size
-      --  and count = 0, skipping the size currently being generated.
       procedure Sweep_Counts_Above (Min_Size : Sizes'Base) is
          use Size_Counters;
          Cursor : Size_Counters.Cursor := Pair_Counts_By_Size.First;
@@ -1273,13 +1289,7 @@ package body Defol is
 
          if Pairs.Is_Empty then
             --  Generation_Complete = True and Busy_Workers = 0: all done.
-            --  Sweep any sizes not yet reported (e.g. the smallest size group
-            --  whose last Done fired while generation was still in progress).
-            Sweep_Counts_Above (Sizes'First);
-            if not Pair_Counts_By_Size.Is_Empty then
-               Logger.Warning ("Pair_Counts_By_Size not empty at end:"
-                  & Pair_Counts_By_Size.Length'Image & " entries remaining");
-            end if;
+            --  Wait_For_Matching reports any remaining sizes.
             return;
          end if;
 
@@ -2199,6 +2209,18 @@ package body Defol is
       begin
          return Map.Contains (Path);
       end Contains;
+
+      -------------
+      -- Iterate --
+      -------------
+
+      procedure Iterate
+        (Process : not null access procedure (Item : Item_Ptr)) is
+      begin
+         for Item of Map loop
+            Process (Item);
+         end loop;
+      end Iterate;
 
    end Items;
 

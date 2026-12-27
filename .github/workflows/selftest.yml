@@ -50,3 +50,9 @@ jobs:
       - name: Run tests
         run: bin/defol tests/cases
         shell: bash
+
+      - name: Run map tests
+        run: |
+          bin/defol --map tests/cases
+          bin/defol --map --map-style ansi tests/cases/a tests/cases/a_clone
+        shell: bash

@@ -11,6 +11,8 @@ with Ada.Streams; use Ada.Streams;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Unbounded;
 
+with Defol_Treemap;
+
 with Den;
 
 with GNAT.OS_Lib;
@@ -58,6 +60,9 @@ generic
    Max_Jobs : Natural := 0;
    --  Maximum number of matcher tasks (0 = use all CPUs)
 package Defol with Elaborate_Body is
+
+   pragma Warnings (Off, Max_Jobs);
+   --  Only used in the Matching child, so it would be reported as unused
 
    type Match_Modes is (Match_Files,    -- Files independently
                         Match_Folders); -- Folders as a whole
@@ -154,6 +159,12 @@ package Defol with Elaborate_Body is
       Hash    : Lazy_Hash (Item'Access);
       Parent  : Item_Ptr; --  Parent directory (if any)
       Root    : Item_Ptr; --  Top-level folder of a tree
+
+      Outcome : Defol_Treemap.Statuses := Defol_Treemap.Unmatched;
+      --  For files, set when their match set is reported
+
+      Incomplete : Boolean := False;
+      --  For folders, when some entry in it could not be examined
    end record;
 
    function Same_Contents (L, R : Item_Ptr) return Boolean;
@@ -463,6 +474,11 @@ package Defol with Elaborate_Body is
 
       procedure Report_Matches (Size : Sizes);
 
+      procedure Sweep_Counts_Above (Min_Size : Sizes'Base);
+      --  Report and remove all Pair_Counts_By_Size entries with
+      --  Key > Min_Size and count = 0, skipping the size currently being
+      --  generated.
+
       procedure Update_Directory_Overlap (First, Second : Item_Ptr);
 
       procedure Report_Directory_Overlaps;
@@ -611,6 +627,10 @@ package Defol with Elaborate_Body is
       function Get (Path : Den.Path) return Item_Ptr;
 
       function Contains (Path : Den.Path) return Boolean;
+
+      procedure Iterate
+        (Process : not null access procedure (Item : Item_Ptr));
+      --  In path order, so folders always precede their contents
 
    private
 

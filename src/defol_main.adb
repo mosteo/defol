@@ -19,7 +19,10 @@ with Simple_Logging.Spinners;
 with Defol.Cleanup;
 with Defol.Deleting;
 with Defol.Enumerating;
+with Defol.Mapping;
 with Defol.Matching;
+with Defol_Terminal;
+with Defol_Treemap;
 
 with System;
 
@@ -52,6 +55,8 @@ is
    Switch_Now          : constant String := "now";
    Switch_Namesake     : constant String := "namesake";
    Switch_Jobs         : constant String := "jobs";
+   Switch_Map          : constant String := "map";
+   Switch_Map_Style    : constant String := "map-style";
 
    package String_Vectors is
      new Ada.Containers.Indefinite_Vectors (Positive, String);
@@ -196,6 +201,20 @@ begin
                   Usage        => "Set number of matching tasks"
                                   & " (default: 0, as many as CPUs)");
 
+   AP.Add_Option (Make_Boolean_Option (False),
+                  Name         => Switch_Map,
+                  Long_Option  => "map",
+                  Usage        => "Draw a map of the duplicated data in one"
+                                  & " folder, or in two side by side"
+                                  & " (incompatible with deletions)");
+
+   AP.Add_Option (Make_String_Option ("auto"),
+                  Name         => Switch_Map_Style,
+                  Long_Option  => "map-style",
+                  Usage        => "Style of the map: ansi, ascii or auto"
+                                  & " (default: auto, ansi if in a"
+                                  & " terminal and NO_COLOR is unset)");
+
    --  AP.Append_Positional(Make_String_Option ("."), "FIRST_ROOT");
    AP.Allow_Tail_Arguments ("PATH");
 
@@ -246,6 +265,20 @@ begin
       GNAT.IO.Put_Line ("  - Never deletes when both folders in " &
                         "primary tree.");
       GNAT.IO.Put_Line ("");
+      GNAT.IO.Put_Line ("Map (--map):");
+      GNAT.IO.Put_Line
+        ("  - Boxes are folders, with area proportional to their size.");
+      GNAT.IO.Put_Line
+        ("  - With one folder, shows the duplicates within it.");
+      GNAT.IO.Put_Line
+        ("  - With two folders, shows each one in half of the map, at its");
+      GNAT.IO.Put_Line
+        ("    own scale. The first one is kept and deletions would happen");
+      GNAT.IO.Put_Line
+        ("    in the second one, or the reverse with --target-primary.");
+      GNAT.IO.Put_Line
+        ("  - A box named +N groups N folders too small to be shown.");
+      GNAT.IO.Put_Line ("");
       GNAT.IO.Put_Line ("Status line fields:");
       GNAT.IO.Put_Line
         ("[<overall progress>%][<read>/<total>GB]"
@@ -282,6 +315,8 @@ begin
         AP.Boolean_Value (Switch_Namesake);
       Jobs_Mode : constant Natural :=
         AP.Integer_Value (Switch_Jobs);
+      Map_Mode : constant Boolean :=
+        AP.Boolean_Value (Switch_Map);
 
       procedure Error_Exit (Message : String) is
       begin
@@ -357,6 +392,28 @@ begin
       end Build_Roots;
 
       Valid_Roots : constant String_Vectors.Vector := Build_Roots;
+
+      ---------------
+      -- Map_Style --
+      ---------------
+
+      function Map_Style return Defol_Treemap.Modes is
+         Style : constant String := AP.String_Value (Switch_Map_Style);
+      begin
+         if Style = "ansi" then
+            return Defol_Treemap.ANSI;
+         elsif Style = "ascii" then
+            return Defol_Treemap.Plain;
+         elsif Style /= "auto" then
+            Error_Exit ("--map-style must be one of: auto, ansi, ascii");
+         end if;
+
+         return (if Defol_Terminal.Is_TTY and then Value ("NO_COLOR", "") = ""
+                 then Defol_Treemap.ANSI
+                 else Defol_Treemap.Plain);
+      end Map_Style;
+
+      Map_Drawing : constant Defol_Treemap.Modes := Map_Style;
 
       --  Instantiate the generic Defol package with default values
       package Defol_Instance is new Defol
@@ -436,6 +493,21 @@ begin
          Error_Exit
            ("--dewit requires at least one of: " &
             "--delete-files, --delete-dirs, --delete");
+      end if;
+
+      --  Validate: --map is only for viewing, and needs one or two folders
+      if Map_Mode then
+         if Delete_Files_Mode or else Delete_Dirs_Mode or else Dewit_Mode
+           or else Now_Mode
+         then
+            Error_Exit ("--map cannot be combined with deletion switches");
+         elsif Natural (Valid_Roots.Length) > 2 then
+            Error_Exit ("--map requires at most two folders");
+         elsif (for some Path of Valid_Roots =>
+                  Den.Kind (Path) /= Den.Directory)
+         then
+            Error_Exit ("--map only works with folders");
+         end if;
       end if;
 
       --  Warn when --now is used without --dewit: it will not delete anything
@@ -599,6 +671,14 @@ begin
             end if;
          end if;
       end Deletions;
+
+      if Map_Mode then
+         declare
+            package Defol_Mapping is new Defol_Instance.Mapping;
+         begin
+            Defol_Mapping.Print_Map (Map_Drawing);
+         end;
+      end if;
 
       --  Perform cleanup if requested
       if Cleanup_Mode then

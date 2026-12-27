@@ -1,3 +1,5 @@
+pragma Alire_Test;
+
 procedure Defol_Tests.Assertions_Enabled is
 begin
    begin

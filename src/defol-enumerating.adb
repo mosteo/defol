@@ -103,9 +103,11 @@ package body Defol.Enumerating is
                         Pending_Items.Count_Symbolic_Link;
                         Enumeration_Stats.Increment_Files_Found;
                      when Special =>
+                        Dir.Incomplete := True;
                         Pending_Items.Count_Special_File;
                         Logger.Warning ("Ignoring special file: " & Full);
                      when Nothing =>
+                        Dir.Incomplete := True;
                         Pending_Items.Count_Unreadable_File;
                         Logger.Warning
                           ("Dir entry gone or unreadable during enumeration: "
@@ -116,6 +118,7 @@ package body Defol.Enumerating is
          end;
       exception
          when others =>
+            Dir.Incomplete := True;
             Logger.Warning ("Cannot enumerate: " & Path);
       end Enumerate;
 

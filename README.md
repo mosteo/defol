@@ -119,6 +119,43 @@ Debug output can be enabled by defining the `DEFOL_DEBUG` environment variable,
 e.g.: `DEFOL_DEBUG= ../bin/defol`. Slightly less verbose output can be enabled
 by defining the `DEFOL_VERBOSE` environment variable.
 
+## Visual Map
+
+With `--map`, `defol` draws a map of the duplicated data once matching ends.
+Boxes are folders, with an area proportional to their size:
+
+```
+$ defol --map photos
+
+Map of /home/user/photos
++2021----------++=2019=-------++#backup#----+
+|............==||=============||############|
+|======........||=============||############|
++--------------++-------------++------------+
+. unmatched                      150.0 MB
+= matched, kept                  260.0 MB
+# matched, to be deleted         190.0 MB
+```
+
+- With one folder, the map shows the duplicates within it.
+- With two folders, each one takes half of the map, at its own scale. As
+  usual, the first one is kept and deletions would happen in the second one.
+  Use `-p`/`--target-primary` to reverse this.
+
+The names of fully duplicated folders are highlighted: `#name#` when all of its
+data would be deleted, `=name=` otherwise. Folders with symbolic links, special
+files or unreadable entries are never considered fully duplicated, but empty
+files are ignored. Files not compared because of `--min-size` or `--max-size`
+are shown as unmatched. A box named `+N` groups N folders that are too small to
+be shown separately.
+
+In a terminal, the map uses colors and Unicode characters. When redirected, or
+if the `NO_COLOR` environment variable is set, it is plain ASCII. Use
+`--map-style ansi` or `--map-style ascii` to force either one. The width is
+that of the terminal, unless the `COLUMNS` environment variable is exported.
+
+The map is only for viewing, so it can't be combined with deletion options.
+
 ## Deletion of Duplicates
 
 By default, `defol` only reports duplicates without deleting them. The report,
