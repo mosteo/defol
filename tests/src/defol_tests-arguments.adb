@@ -74,6 +74,8 @@ begin
    Rejects ("--summary-depth 1 one two", "--summary-depth requires --summary");
    Rejects ("--map-style auto one two", "--map-style requires --map");
    Rejects ("--map-width 80 one two", "--map-width requires --map");
+   Rejects ("--mark-older --no-report one two",
+            "--no-report cannot be combined with --mark-older");
 
    --  When nothing is missing
 

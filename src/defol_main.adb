@@ -62,6 +62,7 @@ is
    Switch_List_Unmatched : constant String := "list-unmatched";
    Switch_Report       : constant String := "report";
    Switch_No_Report    : constant String := "no-report";
+   Switch_Mark_Older   : constant String := "mark-older";
    Switch_Atomic_Repos : constant String := "atomic-repos";
    Switch_Jobs         : constant String := "jobs";
    Switch_Map          : constant String := "map";
@@ -200,6 +201,14 @@ begin
                   Usage        => "Do not write any report file");
 
    AP.Add_Option (Make_Boolean_Option (False),
+                  Name         => Switch_Mark_Older,
+                  Long_Option  => "mark-older",
+                  Usage        => "Add a line to the report for each file"
+                                  & " that would be deleted and is older"
+                                  & " than all copies that would be kept"
+                                  & " (incompatible with --no-report)");
+
+   AP.Add_Option (Make_Boolean_Option (False),
                   Name         => Switch_Cleanup,
                   Long_Option  => "cleanup",
                   Usage        => "Delete any report file with the default "
@@ -336,6 +345,10 @@ begin
       GNAT.IO.Put_Line
         ("  - Nothing is deleted in a folder found through several paths,");
       GNAT.IO.Put_Line ("    e.g. because of a bind mount.");
+      GNAT.IO.Put_Line
+        ("  - Dates are ignored. The closing report has the number of files");
+      GNAT.IO.Put_Line
+        ("    to delete that are older than all copies to keep, if any.");
       GNAT.IO.Put_Line ("");
       GNAT.IO.Put_Line ("Folders:");
       GNAT.IO.Put_Line
@@ -414,6 +427,8 @@ begin
         AP.String_Value (Switch_Report);
       No_Report_Mode : constant Boolean :=
         AP.Boolean_Value (Switch_No_Report);
+      Mark_Older_Mode : constant Boolean :=
+        AP.Boolean_Value (Switch_Mark_Older);
       Map_Mode : constant Boolean :=
         AP.Boolean_Value (Switch_Map);
 
@@ -554,6 +569,7 @@ begin
          Dewit_Mode        => Dewit_Mode,
          Target_Primary    => Target_Primary_Mode,
          Write_Report      => not No_Report_Mode,
+         Mark_Older        => Mark_Older_Mode,
          Report_Path       => Report_Path);
 
       --  Import the instantiated package for convenience
@@ -649,6 +665,8 @@ begin
          elsif List_Unmatched_Mode then
             Error_Exit ("--no-report cannot be combined with"
                         & " --list-unmatched");
+         elsif Mark_Older_Mode then
+            Error_Exit ("--no-report cannot be combined with --mark-older");
          end if;
       elsif Report_Path /= ""
         and then (for some Path of Valid_Roots =>

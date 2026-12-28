@@ -1,4 +1,6 @@
-/* What identifies a file independently of its path. Returns 0 on success. */
+/* What identifies a file independently of its path, and when its contents were
+   modified, in seconds since a system-dependent epoch.
+   Returns 0 on success. */
 
 #include <stdint.h>
 
@@ -8,7 +10,8 @@
 #include <stdlib.h>
 
 int defol_file_identity(const char *path, uint64_t *device,
-                        uint64_t *number, uint64_t *links) {
+                        uint64_t *number, uint64_t *links,
+                        int64_t *modified) {
     BY_HANDLE_FILE_INFORMATION info;
     HANDLE file;
     wchar_t *wide;
@@ -45,6 +48,10 @@ int defol_file_identity(const char *path, uint64_t *device,
     *device = info.dwVolumeSerialNumber;
     *number = ((uint64_t) info.nFileIndexHigh << 32) | info.nFileIndexLow;
     *links  = info.nNumberOfLinks;
+
+    /* It comes in units of 100 ns */
+    *modified = (((int64_t) info.ftLastWriteTime.dwHighDateTime << 32)
+                 | info.ftLastWriteTime.dwLowDateTime) / 10000000;
     return 0;
 }
 
@@ -53,7 +60,8 @@ int defol_file_identity(const char *path, uint64_t *device,
 #include <sys/stat.h>
 
 int defol_file_identity(const char *path, uint64_t *device,
-                        uint64_t *number, uint64_t *links) {
+                        uint64_t *number, uint64_t *links,
+                        int64_t *modified) {
     struct stat info;
 
     if (lstat(path, &info) != 0) {
@@ -63,6 +71,7 @@ int defol_file_identity(const char *path, uint64_t *device,
     *device = info.st_dev;
     *number = info.st_ino;
     *links  = info.st_nlink;
+    *modified = info.st_mtime;
     return 0;
 }
 

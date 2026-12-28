@@ -72,6 +72,10 @@ generic
    Write_Report : Boolean := True;
    --  When false, there won't be any report file
 
+   Mark_Older : Boolean := False;
+   --  When true, the report has an extra line for each file to be deleted
+   --  that is older than all copies to be kept.
+
    Report_Path : String := "";
    --  Where to write the report, instead of using the default name in the
    --  current directory. In that case, Open_Report_File must be called before
@@ -96,7 +100,12 @@ package Defol with Elaborate_Body is
                         Unmatched_In_Primary_Tree,
                         Unmatched_In_Another_Tree,
                         Skipped_In_Primary_Tree,
-                        Skipped_In_Another_Tree);
+                        Skipped_In_Another_Tree,
+                        Older_In_Primary_Tree,
+                        Older_In_Another_Tree);
+
+   subtype Older_Kinds is Match_Kinds
+     range Older_In_Primary_Tree .. Older_In_Another_Tree;
 
    --  Match_Kind applies per file of match, so some of those are exclusive:
    --  there can only be one starter, be it in primary tree or not. This way we
@@ -105,7 +114,8 @@ package Defol with Elaborate_Body is
    --  those whose deletion wouldn't free any space, because of other hard
    --  links to the same data that would remain, no matter where they are.
    --  Unmatched and skipped files are not part of any match, and are reported
-   --  only on demand.
+   --  only on demand. The older kinds are also on demand, and in addition to
+   --  the one that the file already has.
 
    --  If the objective is to delete duplicates, starters should never be
    --  deleted.
@@ -636,6 +646,9 @@ package Defol with Elaborate_Body is
       Linked_Size         : Sizes   := 0;
       --  Data that would be freed by deleting all files that could be, and
       --  files among those that don't free anything.
+
+      Older_Files         : Natural := 0;
+      --  Files that could be deleted and are older than all copies to be kept
 
       Total_Files_Seen    : Natural := 0;
       --  Total number of unique paths processed

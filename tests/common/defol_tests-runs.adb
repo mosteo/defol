@@ -64,6 +64,20 @@ package body Defol_Tests.Runs is
       Close (File);
    end Add_File;
 
+   --------------
+   -- Set_Date --
+   --------------
+
+   procedure Set_Date (This   : in out Sandbox;
+                       Path   : String;
+                       Year   : Positive;
+                       Second : Natural := 0) is
+   begin
+      This.Enter;
+      OS.Set_File_Last_Modify_Time_Stamp
+        (Path, OS.GM_Time_Of (Year, 1, 1, 0, 0, Second));
+   end Set_Date;
+
    ----------
    -- Unix --
    ----------
@@ -269,6 +283,24 @@ package body Defol_Tests.Runs is
               => Squeeze (Line) = Words);
    end Printed;
 
+   ------------------
+   -- Report_Lines --
+   ------------------
+
+   function Report_Lines (This : in out Sandbox;
+                          File : String := Default_Report)
+                          return AAA.Strings.Vector
+   is
+      use AAA.Strings;
+   begin
+      This.Enter;
+
+      return (if Dirs.Exists (File)
+              then Split (Replace (Read (File), "" & ASCII.CR, ""), ASCII.LF)
+              else Empty_Vector);
+      --  It isn't created when there's nothing to report
+   end Report_Lines;
+
    --------------
    -- Reported --
    --------------
@@ -284,10 +316,6 @@ package body Defol_Tests.Runs is
    begin
       This.Enter;
 
-      if not Dirs.Exists (File) then
-         return 0; --  It isn't created when there's nothing to report
-      end if;
-
       for Char of Native loop
          if Char = '/' then
             Char := OS.Directory_Separator;
@@ -295,9 +323,7 @@ package body Defol_Tests.Runs is
       end loop;
 
       return Count : Natural := 0 do
-         for Line of Vector'(Split (Replace (Read (File),
-                                             "" & ASCII.CR, ""), ASCII.LF))
-         loop
+         for Line of This.Report_Lines (File) loop
             --  Lines are: KIND action numbers... path
 
             if Line /= ""

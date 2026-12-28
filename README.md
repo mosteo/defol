@@ -85,6 +85,9 @@ outcomes for each identical file in the set:
 - **Linked_In_Primary_Tree**, **Linked_In_Another_Tree**: Duplicate whose
   deletion wouldn't free any space (see [Hard links](#hard-links))
 
+With `--mark-older` there may be additional lines for some files, with kind
+**Older_In_Primary_Tree** or **Older_In_Another_Tree** (see [Dates](#dates)).
+
 The primary tree is the first folder given in the command line, which
 determines the classification of matches. A starter is the first file in the
 match set, but it is not a special file, just the first one found in a set of
@@ -123,6 +126,24 @@ These figures presume that everything marked as `dele` is deleted.
 
 If the same folder is found through two different paths, for example because of
 a bind mount, nothing is deleted in it, as it would disappear from both.
+
+### Dates
+
+Modification dates aren't used to find duplicates nor to choose which ones to
+delete. However, if a file to be deleted is older than all its copies to be
+kept, its date would be lost, and it may be the original one. The number of
+such files, if there are any, is printed at the end.
+
+Use `--mark-older` to find them in the report. Each one has an additional line
+after its usual one, with the same columns but `info` instead of `dele`:
+
+```
+MATCHED_IN_ANOTHER_TREE dele 12 5000 /copy/photo.jpg
+OLDER_IN_ANOTHER_TREE info 12 5000 /copy/photo.jpg
+```
+
+Differences of up to two seconds are ignored, as that is the precision of some
+file systems.
 
 ### Repositories
 

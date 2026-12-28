@@ -1,4 +1,4 @@
-private with AAA.Strings;
+with AAA.Strings;
 
 private with Ada.Finalization;
 private with Ada.Strings.Unbounded;
@@ -17,6 +17,13 @@ package Defol_Tests.Runs is
                        Path    : String;
                        Content : String);
    --  Creates also any missing parent folders
+
+   procedure Set_Date (This   : in out Sandbox;
+                       Path   : String;
+                       Year   : Positive;
+                       Second : Natural := 0);
+   --  Set the modification time of an existing file to the given second of
+   --  that year (below 60).
 
    function Add_Pipe (This : in out Sandbox;
                       Path : String) return Boolean;
@@ -58,6 +65,11 @@ package Defol_Tests.Runs is
    --  words, no matter the spaces between them.
 
    Default_Report : constant String := "defol_report.txt";
+
+   function Report_Lines (This : in out Sandbox;
+                          File : String := Default_Report)
+                          return AAA.Strings.Vector;
+   --  Empty if there is no report
 
    function Reported (This   : in out Sandbox;
                       Path   : String := "";

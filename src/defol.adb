@@ -869,9 +869,12 @@ package body Defol is
                           Id     : Positive;
                           Item   : Item_Ptr) return String
       is (Kind'Image
-          & (if Item.Outcome in Defol_Treemap.Deleted_Statuses
-             then " dele"
-             else " keep")
+          & (if Kind in Older_Kinds then
+                " info"
+             elsif Item.Outcome in Defol_Treemap.Deleted_Statuses then
+                " dele"
+             else
+                " keep")
           & Id'Image
           & Data_Size (Item)'Image
           & " " & Item.Path);
@@ -1072,6 +1075,32 @@ package body Defol is
          procedure Report_Match (M : Match) is
             Reference_Item : Item_Ptr := null;
 
+            Oldest_Kept : Defol_File_Ids.Identity;
+            --  Not known if there isn't any
+
+            --------------
+            -- Is_Older --
+            --------------
+
+            function Is_Older (Item : Item_Ptr) return Boolean
+            is (Item.Outcome in Defol_Treemap.Deleted_Statuses
+                and then Defol_File_Ids.Is_Older (Item.Identity, Oldest_Kept));
+            --  True if deleting it loses the earliest date in the match set
+
+            ------------
+            -- Report --
+            ------------
+
+            procedure Report (Kind : Match_Kinds; Item : Item_Ptr) is
+               Line : constant String :=
+                 File_Line (Kind, M.Members.First_Element.Id, Item);
+            begin
+               --  Console output (respects log level)
+               Logger.Info (Line);
+               --  File output (always)
+               Write_To_Report_File (Line);
+            end Report;
+
             ----------------------
             -- Compute_Match_Kind --
             ----------------------
@@ -1110,6 +1139,7 @@ package body Defol is
             end Compute_Match_Kind;
 
             use type Ada.Containers.Count_Type;
+            use type Interfaces.Integer_64;
          begin
             Dupes := Dupes + Natural (M.Members.Length) - 1;
             Duped := Duped + M.Members.First_Element.Size
@@ -1126,9 +1156,24 @@ package body Defol is
                   when Defol_Treemap.Linked =>
                      Linked_Files := Linked_Files + 1;
                      Linked_Size  := Linked_Size + Item.Size;
-                  when others =>
+                  when Defol_Treemap.Kept =>
+                     if Item.Identity.Known
+                       and then
+                         (not Oldest_Kept.Known
+                          or else Item.Identity.Modified
+                                  < Oldest_Kept.Modified)
+                     then
+                        Oldest_Kept := Item.Identity;
+                     end if;
+                  when Defol_Treemap.Unmatched =>
                      null;
                end case;
+            end loop;
+
+            for Item of M.Members loop
+               if Is_Older (Item) then
+                  Older_Files := Older_Files + 1;
+               end if;
             end loop;
 
             Logger.Info (""); --  Break from progress line
@@ -1137,18 +1182,15 @@ package body Defol is
             --  of match kind.
             for K in Match_Kinds'Range loop
                for Item of M.Members loop
-                  declare
-                     Kind : constant Match_Kinds := Compute_Match_Kind (Item);
-                     Match_Line : constant String :=
-                       File_Line (Kind, M.Members.First_Element.Id, Item);
-                  begin
-                     if Kind = K then
-                        --  Console output (respects log level)
-                        Logger.Info (Match_Line);
-                        --  File output (always)
-                        Write_To_Report_File (Match_Line);
+                  if Compute_Match_Kind (Item) = K then
+                     Report (K, Item);
+                     if Mark_Older and then Is_Older (Item) then
+                        Report ((if Item.Root = First_Root
+                                 then Older_In_Primary_Tree
+                                 else Older_In_Another_Tree),
+                                Item);
                      end if;
-                  end;
+                  end if;
                end loop;
             end loop;
 
@@ -1905,6 +1947,10 @@ package body Defol is
                else Duration (Float (IO_Wait_Seconds) * 100.0
                     / Float'Max (1.0, Float (Timer.Elapsed))));
 
+         Has_Report : constant Boolean :=
+           Write_Report and then (Report_Path /= "" or else not Cleanup);
+         --  False also if it has just been deleted
+
       begin
          --  Count sizes that had multiple files
          for Cursor in Item_Counts_By_Size.Iterate loop
@@ -1923,7 +1969,7 @@ package body Defol is
 
          --  Print the closing report
          Put_Line ("");
-         if Write_Report and then (Report_Path /= "" or else not Cleanup) then
+         if Has_Report then
             Put_Line ("Report written to " & Report_File_Name & ".");
          end if;
          Put_Line ("Completed search in " & Timer.Image & " seconds using "
@@ -1979,6 +2025,14 @@ package body Defol is
             Put_Line ("This excludes " & Trim (Linked_Files'Image)
                   & " files with " & To_GB (Linked_Size)
                   & " GBs that are hard links to data that would remain.");
+         end if;
+         if Older_Files > 0 then
+            Put_Line ("Files marked as 'dele' that are older than all their"
+                  & " copies marked as 'keep': "
+                  & Trim (Older_Files'Image)
+                  & (if Mark_Older or else not Has_Report
+                     then "."
+                     else " (list them with --mark-older)."));
          end if;
          if not Spared_Repositories.Is_Empty then
             Put_Line ("Nothing is to be deleted in these repositories, as"
