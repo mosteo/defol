@@ -13,6 +13,10 @@ package body Defol.Enumerating is
 
    use all type Den.Kinds;
 
+   function Is_Version_Control (Name : Den.Path) return Boolean
+   is (Name in ".git" | ".hg" | ".svn");
+   --  May also be a file: .git is so in submodules and worktrees
+
    ----------------
    -- Enumerator --
    ----------------
@@ -84,6 +88,10 @@ package body Defol.Enumerating is
                      Timer.Reset;
                   end if;
 
+                  if Is_Version_Control (Item) then
+                     Dir.Is_Repository := True;
+                  end if;
+
                   case Den.Kind (Full) is
                      when Directory =>
                         New_Item := New_Dir (Full, Dir);
@@ -126,6 +134,8 @@ package body Defol.Enumerating is
       exception
          when others =>
             Dir.Skipped := True;
+            Dir.Is_Repository := True;
+            --  It might be one, so better to be conservative
             Logger.Warning ("Cannot enumerate: " & Path);
       end Enumerate;
 

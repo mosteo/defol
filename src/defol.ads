@@ -62,6 +62,10 @@ generic
    --  When true, reverse targeting: delete files in primary tree,
    --  keep files in other trees. Incompatible with single root mode.
 
+   Atomic_Repos : Boolean := False;
+   --  When true, nothing is deleted in a repository unless all of it would be.
+   --  Reporting and deletions wait until matching is complete.
+
    Max_Jobs : Natural := 0;
    --  Maximum number of matcher tasks (0 = use all CPUs)
 
@@ -194,6 +198,13 @@ package Defol with Elaborate_Body is
       --  bind mounts or similar). Deleting a file in them would delete it in
       --  all of those paths, so nothing should be deleted.
 
+      Is_Repository : Boolean := False;
+      --  For folders with version control data, wherever they are
+
+      Is_Spared : Boolean := False;
+      --  For topmost repositories in which nothing is to be deleted because
+      --  some file would remain, and for the folders that contain them.
+
       Skipped : Boolean := False;
       --  True if not compared: files out of size limits or unreadable, links,
       --  special files, and folders that could not be enumerated.
@@ -229,6 +240,10 @@ package Defol with Elaborate_Body is
 
    function Fate (Item : Item_Ptr) return Fates;
    --  To be used once matching is complete
+
+   function Repository (Item : Item_Ptr) return Item_Ptr;
+   --  The topmost repository that is, or contains, the item. Null if none. To
+   --  be used once enumeration is complete.
 
    function Is_Target (Item : Item_Ptr) return Boolean;
    --  True if it is in a tree where deletions happen, with multiple roots
@@ -335,15 +350,16 @@ package Defol with Elaborate_Body is
    --  Types to keep track of matching sets of files
 
    type Match is limited record
-      Members  : Item_Sets.Set;
-      Decided  : Boolean := False; --  The outcome of its members is known
-      Reported : Boolean := False;
+      Members : Item_Sets.Set;
    end record;
 
    type Match_Ptr is access all Match;
 
    package Id_Match_Maps is new
      Ada.Containers.Ordered_Maps (Item_Ptr, Match_Ptr, Smaller_Id);
+
+   package Match_Lists is new
+     Ada.Containers.Doubly_Linked_Lists (Match_Ptr);
 
    --  Types to keep track of hard links
 
@@ -422,7 +438,7 @@ package Defol with Elaborate_Body is
      Ada.Containers.Ordered_Maps
        (Overlapping_Dirs, Overlapping_Items_Ptr, Precedes);
 
-   package Error_Lists is new
+   package String_Vectors is new
      Ada.Containers.Indefinite_Vectors (Positive, String);
 
    package String_Lists is new
@@ -554,7 +570,20 @@ package Defol with Elaborate_Body is
 
    private
 
-      procedure Report_Matches (Size : Sizes);
+      procedure Decide_Outcomes (Match : Match_Ptr);
+      --  Find out which files in the match set are to be deleted
+
+      procedure Spare_Repositories (Matches : Match_Lists.List);
+      --  Given all match sets, already decided, keep the files in repositories
+      --  that wouldn't be completely deleted.
+
+      procedure Report_Matches (Matches : Match_Lists.List);
+      --  Decide, report and enqueue for deletion these match sets. All links
+      --  to the same data must be in the same call.
+
+      procedure Complete_Size (Size : Sizes);
+      --  To be called once there can't be more matches of this size. Reports
+      --  them, or defers it if it is too early.
 
       procedure Sweep_Counts_Above (Min_Size : Sizes'Base);
       --  Report and remove all Pair_Counts_By_Size entries with
@@ -599,7 +628,7 @@ package Defol with Elaborate_Body is
       Folders_Size_Freed : Sizes := 0;
       --  Deletion tracking
 
-      Deletion_Errors : Error_Lists.Vector;
+      Deletion_Errors : String_Vectors.Vector;
       --  Errors encountered during deletion
 
       Doomed_Size         : Sizes   := 0;
@@ -661,6 +690,13 @@ package Defol with Elaborate_Body is
       --  identical files in one set). Those are deleted after being reported
       --  to the logfile. Once a size is fully explored, pending matches are
       --  reported and purged.
+
+      Deferred_Matches    : Match_Lists.List;
+      --  Match sets to be reported when matching is complete, in this order
+
+      Spared_Repositories : String_Vectors.Vector;
+      --  Descriptions of the repositories in which something could be deleted,
+      --  but won't.
 
       --  Report file management
       Report_File : Ada.Streams.Stream_IO.File_Type;

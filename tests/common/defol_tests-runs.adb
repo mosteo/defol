@@ -45,27 +45,6 @@ package body Defol_Tests.Runs is
    end Enter;
 
    --------------
-   -- Finalize --
-   --------------
-
-   overriding procedure Finalize (This : in out Sandbox) is
-   begin
-      if This.Path /= "" then
-         for Pipe of This.Pipes loop
-            --  Delete_Tree refuses to delete them
-            declare
-               Unused : Boolean;
-            begin
-               OS.Delete_File (Pipe, Unused);
-            end;
-         end loop;
-         Dirs.Set_Directory (Bin_Dir);
-         Dirs.Delete_Tree (To_String (This.Path));
-         This.Path := Null_Unbounded_String;
-      end if;
-   end Finalize;
-
-   --------------
    -- Add_File --
    --------------
 
@@ -105,6 +84,34 @@ package body Defol_Tests.Runs is
    end Unix;
 
    --------------
+   -- Finalize --
+   --------------
+
+   overriding procedure Finalize (This : in out Sandbox) is
+   begin
+      if This.Path /= "" then
+         for File of This.Special loop
+            --  Delete_Tree refuses to delete them
+            declare
+               Unused : Boolean;
+            begin
+               OS.Delete_File (File, Unused);
+            end;
+         end loop;
+         for Folder of This.Locked loop
+            declare
+               Unused : constant Boolean := Unix ("chmod", "700 " & Folder);
+            begin
+               null;
+            end;
+         end loop;
+         Dirs.Set_Directory (Bin_Dir);
+         Dirs.Delete_Tree (To_String (This.Path));
+         This.Path := Null_Unbounded_String;
+      end if;
+   end Finalize;
+
+   --------------
    -- Add_Pipe --
    --------------
 
@@ -112,7 +119,7 @@ package body Defol_Tests.Runs is
                       Path : String) return Boolean is
    begin
       This.Enter;
-      This.Pipes.Append (Path);
+      This.Special.Append (Path);
       return Unix ("mkfifo", Path);
    end Add_Pipe;
 
@@ -127,6 +134,40 @@ package body Defol_Tests.Runs is
       This.Enter;
       return Unix ("ln", Existing & " " & Path);
    end Add_Hard_Link;
+
+   -------------------
+   -- Add_Soft_Link --
+   -------------------
+
+   function Add_Soft_Link (This   : in out Sandbox;
+                           Path   : String;
+                           Target : String) return Boolean is
+   begin
+      This.Enter;
+      This.Special.Append (Path);
+      return Unix ("ln", "-s " & Target & " " & Path);
+   end Add_Soft_Link;
+
+   ---------------------
+   -- Make_Unreadable --
+   ---------------------
+
+   function Make_Unreadable (This : in out Sandbox;
+                             Path : String) return Boolean
+   is
+      Search : Dirs.Search_Type;
+   begin
+      This.Enter;
+      This.Locked.Append (Path);
+      if Unix ("chmod", "000 " & Path) then
+         Dirs.Start_Search (Search, Path, "");
+         Dirs.End_Search (Search);
+      end if;
+      return False;
+   exception
+      when Dirs.Use_Error | Dirs.Name_Error =>
+         return True;
+   end Make_Unreadable;
 
    ------------
    -- Exists --

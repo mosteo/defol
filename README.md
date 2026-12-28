@@ -124,6 +124,36 @@ These figures presume that everything marked as `dele` is deleted.
 If the same folder is found through two different paths, for example because of
 a bind mount, nothing is deleted in it, as it would disappear from both.
 
+### Repositories
+
+Files in version control repositories are often found elsewhere, and deleting
+only some of them would leave a broken working copy. With `--atomic-repos`,
+nothing is deleted in a repository, neither files nor folders, unless all of
+its files would be deleted:
+
+```sh
+defol --atomic-repos -m 0 --same-path keep copy
+```
+
+- A repository is any folder containing `.git`, `.hg` or `.svn`. Only the
+  topmost one within the given paths counts, so submodules are part of the
+  repository that contains them. One of the given folders can be a repository
+  itself. However, a repository isn't detected when given only a path inside
+  it, so give the whole repository or a folder above it.
+- Use it with `-m 0`. Otherwise empty files are skipped, and the repositories
+  that contain any of them, which are most, are never deleted. With thousands
+  of empty files this can be slow, as they all match each other, unless used
+  with `--same-path` or `--namesake`.
+- Links and special files never match, so repositories with any of them are
+  always kept. So are folders that can't be read completely.
+- Repositories in which some files would be deleted without this switch are
+  listed at the end.
+- The report is written, and deletions start, once everything is compared. For
+  this reason it can't be combined with `--now`.
+- Folders with subfolders are never deleted, so `--delete-dirs` by itself may
+  delete only part of a completely duplicated repository. Use `--delete` to
+  delete all its files.
+
 ## Duplicate Folder Detection
 
 By default, `defol` will also include folders with more than 50% overlap in its

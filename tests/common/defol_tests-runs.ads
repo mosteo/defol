@@ -29,6 +29,16 @@ package Defol_Tests.Runs is
    --  Path will be a hard link to the Existing file. Returns False if not
    --  supported.
 
+   function Add_Soft_Link (This   : in out Sandbox;
+                           Path   : String;
+                           Target : String) return Boolean;
+   --  Same for a symbolic link. The target may not exist.
+
+   function Make_Unreadable (This : in out Sandbox;
+                             Path : String) return Boolean;
+   --  Remove all permissions of an existing folder. Returns False if it has no
+   --  effect, as when running with administrator rights.
+
    function Exists (This : in out Sandbox; Path : String) return Boolean;
 
    function Run (This      : in out Sandbox;
@@ -61,9 +71,10 @@ private
    use Ada.Strings.Unbounded;
 
    type Sandbox is new Ada.Finalization.Limited_Controlled with record
-      Path   : Unbounded_String; --  Absolute
-      Output : Unbounded_String;
-      Pipes  : AAA.Strings.Vector;
+      Path    : Unbounded_String; --  Absolute
+      Output  : Unbounded_String;
+      Special : AAA.Strings.Vector; --  Pipes and symbolic links
+      Locked  : AAA.Strings.Vector; --  Unreadable folders
    end record;
 
    overriding procedure Finalize (This : in out Sandbox);

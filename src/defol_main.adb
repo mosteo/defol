@@ -62,6 +62,7 @@ is
    Switch_List_Unmatched : constant String := "list-unmatched";
    Switch_Report       : constant String := "report";
    Switch_No_Report    : constant String := "no-report";
+   Switch_Atomic_Repos : constant String := "atomic-repos";
    Switch_Jobs         : constant String := "jobs";
    Switch_Map          : constant String := "map";
    Switch_Map_Style    : constant String := "map-style";
@@ -227,6 +228,20 @@ begin
                                  & " (requires multiple roots;"
                                  & " implies --namesake)");
 
+   AP.Add_Option (Make_Boolean_Option (False),
+                  Name        => Switch_Atomic_Repos,
+                  Long_Option => "atomic-repos",
+                  Usage       => "Delete nothing in a repository (topmost"
+                                 & " folder with .git, .hg or .svn within"
+                                 & " the given paths) unless all its files"
+                                 & " would be deleted. Hint: use with -m 0,"
+                                 & " as otherwise empty files are skipped"
+                                 & " and so the repositories with any of"
+                                 & " them are kept; and with --delete, as"
+                                 & " --delete-dirs alone may delete only"
+                                 & " some of their folders"
+                                 & " (incompatible with --now)");
+
    AP.Add_Option (Make_Natural_Option (0),
                   Name         => Switch_Jobs,
                   Short_Option => 'j',
@@ -387,6 +402,8 @@ begin
         AP.Boolean_Value (Switch_Namesake);
       Same_Path_Mode : constant Boolean :=
         AP.Boolean_Value (Switch_Same_Path);
+      Atomic_Repos_Mode : constant Boolean :=
+        AP.Boolean_Value (Switch_Atomic_Repos);
       Jobs_Mode : constant Natural :=
         AP.Integer_Value (Switch_Jobs);
       Summary_Mode : constant Boolean :=
@@ -527,6 +544,7 @@ begin
          Max_Size          => AP.Integer_Value (Switch_Max_Size),
          Namesake          => Namesake_Mode,
          Same_Path         => Same_Path_Mode,
+         Atomic_Repos      => Atomic_Repos_Mode,
          Max_Jobs          => Jobs_Mode,
          Match_Family      => not Several_Roots
                               or else AP.Boolean_Value (Switch_Family),
@@ -617,6 +635,11 @@ begin
       Require (Switch_Summary_Depth, Summary_Mode, "--summary");
       Require (Switch_Map_Style, Map_Mode, "--map");
       Require (Switch_Map_Width, Map_Mode, "--map");
+
+      --  Validate: repositories can only be judged when matching is complete
+      if Atomic_Repos_Mode and then Now_Mode then
+         Error_Exit ("--atomic-repos cannot be combined with --now");
+      end if;
 
       --  Validate: report destination
       Require (Switch_Report, Report_Path /= "", "a file name");
