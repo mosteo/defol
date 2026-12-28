@@ -22,8 +22,7 @@ procedure Defol_Tests.Progress is
    -----------
 
    procedure Check (Arguments : String) is
-      Output : constant String :=
-                 Replace (Box.Output, ASCII.CR & Line_End, Line_End);
+      Output : constant String := Box.Output;
    begin
       Assert (not Contains (Output, "" & ASCII.CR), Arguments);
       Assert (not Contains (Output, " " & Line_End), Arguments);

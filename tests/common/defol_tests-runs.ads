@@ -58,7 +58,7 @@ package Defol_Tests.Runs is
    --  Same, but fail if the exit code isn't 0
 
    function Output (This : Sandbox) return String;
-   --  Everything printed by the last run
+   --  Everything printed by the last run, with LF as line end
 
    function Printed (This : Sandbox; Words : String) return Boolean;
    --  True if there is a line in the output of the last run with exactly these
