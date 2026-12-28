@@ -64,15 +64,15 @@ begin
    --  Warnings and errors are still shown, but only the latter if quiet
 
    Run ("keep target target", "Warning: Root '");
-   if Box.Add_Pipe ("target/pipe") then
+   if Runs.Has_Pipes then
+      Box.Add_Pipe ("target/pipe");
       Run ("keep target", "Warning: Ignoring special file: ");
    end if;
    Assert (Box.Run ("--quiet --report no/out keep target") = 1);
    Assert (Contains (Box.Output, "Error: Cannot create report file: no/out"));
-   if Box.Add_Soft_Link ("link", "keep") then
-      Assert (Box.Run ("--quiet link") = 1);
-      Assert (Box.Printed ("ERROR: No valid roots to process"));
-   end if;
+   Box.Add_Soft_Link ("link", "keep");
+   Assert (Box.Run ("--quiet link") = 1);
+   Assert (Box.Printed ("ERROR: No valid roots to process"));
 
    --  When quiet and without errors there is nothing at all
 

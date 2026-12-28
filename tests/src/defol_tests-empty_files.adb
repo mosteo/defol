@@ -121,9 +121,7 @@ procedure Defol_Tests.Empty_Files is
       Box.Add_File ("one/a1", "");
       Box.Add_File ("one/a2", "");
       Add (Box, "two", "b");
-      if not Box.Make_Unreadable (File) then
-         return; --  Unsupported
-      end if;
+      Box.Make_Unreadable (File);
       Box.Run ("-m 0 one two");
       Assert (Box.Reported (Word => "keep") = 1);
       Assert (Box.Reported (Word => "dele") = Count);

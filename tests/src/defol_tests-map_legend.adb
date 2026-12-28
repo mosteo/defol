@@ -85,7 +85,8 @@ begin
 
    --  Special files prevent a full match everywhere
 
-   if Box.Add_Pipe ("target/same/pipe") then
+   if Runs.Has_Pipes then
+      Box.Add_Pipe ("target/same/pipe");
       Box.Run ("-q --map --summary -m 0 -d 1 -r 0.01 keep target");
       Assert (Box.Printed ("13 B 3 13 B 2 0 B 0 0 B 1 99% same"));
       Assert (Box.Printed ("20 B 3 20 B 3 0 B 0 0 B 0 100% copies"));

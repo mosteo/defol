@@ -1,5 +1,6 @@
 with AAA.Strings;
 
+with Ada.Command_Line;
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Environment_Variables; use Ada.Environment_Variables;
 with Ada.Exceptions;
@@ -364,6 +365,9 @@ begin
                         "primary tree.");
       GNAT.IO.Put_Line ("  - Never deletes when both folders in " &
                         "primary tree.");
+      GNAT.IO.Put_Line ("");
+      GNAT.IO.Put_Line
+        ("The exit code is 1 if anything couldn't be deleted.");
       GNAT.IO.Put_Line ("");
       GNAT.IO.Put_Line ("Map (--map):");
       GNAT.IO.Put_Line
@@ -864,6 +868,9 @@ begin
             if Simple_Logging.Level > Simple_Logging.Error then
                Defol_Instance.Pending_Items.Report_Deletion_Summary;
             end if;
+
+            --  Errors are shown even with --quiet
+            Defol_Instance.Pending_Items.Report_Deletion_Errors;
          end if;
       end Deletions;
 
@@ -892,6 +899,10 @@ begin
 
       --  Print closing report
       Pending_Items.Print_Closing_Report (Cleanup_Mode);
+
+      if Pending_Items.Deletion_Errors_Count > 0 then
+         Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+      end if;
    end;
 
 exception

@@ -145,6 +145,10 @@ package Defol with Elaborate_Body is
    function To_GB (S : Sizes) return String;
    --  Convert size in bytes to GB string representation
 
+   function Image (S : Sizes) return String
+   is (Defol_Treemap.Image (Defol_Treemap.Bytes (S)));
+   --  With the most appropriate unit
+
    function Elapsed_Clock return String;
    --  Elapsed time as e.g. 42" or 1'05" (minutes omitted when 0)
 
@@ -557,8 +561,12 @@ package Defol with Elaborate_Body is
       procedure Shutdown_Deletion_Queue;
       --  Signal deletion queue shutdown
 
-      procedure Report_Deletion_Error (Error_Msg : String);
-      --  Add an error message to the deletion errors list
+      procedure Report_Deletion (Kind : Den.Kinds)
+        with Pre => Kind in Den.File | Den.Directory;
+      --  Count something that has been deleted, or would have been
+
+      procedure Report_Deletion_Error (Path : Den.Path; Error_Msg : String);
+      --  Take note of something that couldn't be deleted
 
       procedure Enqueue_Files_For_Deletion
         (Match : Match_Ptr);
@@ -570,14 +578,17 @@ package Defol with Elaborate_Body is
       procedure Report_Deletion_Summary;
       --  Report the deletion summary (files and folders)
 
+      procedure Report_Deletion_Errors;
+      --  Say what couldn't be deleted, if anything
+
       function Candidates_Found return Natural;
       --  Cadidates_Count getter
 
       function Files_Deleted return Natural;
-      --  Files_To_Delete getter
+      --  Files_Deleted_Count getter
 
       function Folders_Deleted return Natural;
-      --  Folders_To_Delete getter
+      --  Folders_Deleted_Count getter
 
       function Deletion_Errors_Count return Natural;
       --  Deletion_Errors.Length getter
@@ -587,6 +598,11 @@ package Defol with Elaborate_Body is
       --  Show the current progress. It's too slow to do it for every pair.
 
    private
+
+      function Size_Freed
+        (Is_Deleted : not null access function (Item : Item_Ptr)
+                                                return Boolean) return Sizes;
+      --  Data that no longer exists after deleting those files
 
       procedure Decide_Outcomes (Match : Match_Ptr);
       --  Find out which files in the match set are to be deleted
@@ -642,12 +658,13 @@ package Defol with Elaborate_Body is
 
       Files_To_Delete    : Natural := 0;
       Folders_To_Delete  : Natural := 0;
-      Files_Size_Freed   : Sizes := 0; -- Excluding links to remaining data
-      Folders_Size_Freed : Sizes := 0;
-      --  Deletion tracking
+      Files_Size_To_Free : Sizes := 0; -- Excluding links to remaining data
+      Doomed_Folders     : Item_Sets.Set;
+      --  What is intended to be deleted
 
       Deletion_Errors : String_Vectors.Vector;
-      --  Errors encountered during deletion
+      Not_Deleted     : Item_Sets.Set;
+      --  Errors encountered during deletion, and what they affected
 
       Doomed_Size         : Sizes   := 0;
       Linked_Files        : Natural := 0;
@@ -732,9 +749,11 @@ package Defol with Elaborate_Body is
       --  Deletion queue
       Deletion_Queue : String_Lists.List;
       Deletion_Queue_Shutdown : Boolean := False;
-      Files_Deleted_Count : Natural := 0;
+      Deletions_Started     : Natural := 0;
+      Files_Deleted_Count   : Natural := 0;
       Folders_Deleted_Count : Natural := 0;
-      --  Count of items already dequeued for deletion (actual deletions)
+      --  The last two are only for successful deletions, or skipped ones when
+      --  not really deleting.
 
       Last_Progress_Size   : Sizes   := 0;
       Last_Generator_Count : Natural := 0;

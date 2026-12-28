@@ -1877,7 +1877,7 @@ package body Defol is
             & "[dup:" & Trim (Dupes'Image) & "/" & To_GB (Duped) & "GB]"
             & (if Delete_Files_Mode
                then "[del:" &  Trim (Files_To_Delete'Image)
-                              & "/" & To_GB (Files_Size_Freed) & "GB]"
+                              & "/" & To_GB (Files_Size_To_Free) & "GB]"
                else "")
             & "[tasks:" & Trim (Busy_Workers'Image) & "]"
             & "[pairs:" & Trim (Processed_Pairs'Image)  & "/"
@@ -2005,18 +2005,18 @@ package body Defol is
          Put_Line ("Examined " & Trim (Candidates_Count'Image)
                & " potential duplicates out of "
                & Trim (Total_Files_Seen'Image) & " total files.");
-         Put_Line ("Compared " & To_GB (Acum_Size) & " GBs out of "
-               & To_GB (Total_Size_Seen) & " total GBs.");
+         Put_Line ("Compared " & Image (Acum_Size) & " out of "
+               & Image (Total_Size_Seen) & " in total.");
          declare
             Saved : constant Sizes'Base :=
               Savings_Stats.Get_Bytes_Total - Savings_Stats.Get_Bytes_Read;
          begin
             if Saved >= 0 then
-               Put_Line ("Saved reading " & To_GB (Saved)
-                     & " GBs thanks to early detection.");
+               Put_Line ("Saved reading " & Image (Saved)
+                     & " thanks to early detection.");
             else
-               Put_Line ("Re-read excess " & To_GB (-Saved)
-                     & " GBs due to unsuccessful heuristics.");
+               Put_Line ("Re-read excess " & Image (-Saved)
+                     & " due to unsuccessful heuristics.");
             end if;
          end;
          Put_Line ("Found " & Trim (Dupes'Image) & " duplicated files in "
@@ -2024,15 +2024,15 @@ package body Defol is
                    & Trim (Candidates_Count'Image)
                    & " candidates (not including one original per match"
                    & " set).");
-         Put_Line ("Found " & To_GB (Duped)
-               & " GBs of duplicated data (not including one original"
+         Put_Line ("Found " & Image (Duped)
+               & " of duplicated data (not including one original"
                & " per match set).");
          Put_Line ("Deleting all files marked as 'dele' would free "
-               & To_GB (Doomed_Size) & " GBs.");
+               & Image (Doomed_Size) & ".");
          if Linked_Files > 0 then
             Put_Line ("This excludes " & Trim (Linked_Files'Image)
-                  & " files with " & To_GB (Linked_Size)
-                  & " GBs that are hard links to data that would remain.");
+                  & " files with " & Image (Linked_Size)
+                  & " that are hard links to data that would remain.");
          end if;
          if Older_Files > 0 then
             Put_Line ("Files marked as 'dele' that are older than all their"
@@ -2140,12 +2140,51 @@ package body Defol is
                   & " file: " & Item.Path);
                Files_To_Delete := Files_To_Delete + 1;
                if Item.Outcome in Defol_Treemap.Doomed then
-                  Files_Size_Freed := Files_Size_Freed + Item.Size;
+                  Files_Size_To_Free := Files_Size_To_Free + Item.Size;
                end if;
                Deletion_Queue.Append (Item.Path);
             end if;
          end loop;
       end Enqueue_Files_For_Deletion;
+
+      ----------------
+      -- Size_Freed --
+      ----------------
+
+      function Size_Freed
+        (Is_Deleted : not null access function (Item : Item_Ptr)
+                                                return Boolean) return Sizes
+      is
+         Links : Id_Counters.Map;
+         Total : Sizes := 0;
+
+         ----------------
+         -- Count_Item --
+         ----------------
+
+         procedure Count_Item (Item : Item_Ptr) is
+         begin
+            if Is_Deleted (Item) then
+               Count_Link (Links, Item);
+            end if;
+         end Count_Item;
+
+         --------------
+         -- Add_Size --
+         --------------
+
+         procedure Add_Size (Item : Item_Ptr) is
+         begin
+            if Is_Deleted (Item) and then Frees_Data (Links, Item) then
+               Total := Total + Item.Size;
+            end if;
+         end Add_Size;
+
+      begin
+         Defol.Items.Iterate (Count_Item'Access);
+         Defol.Items.Iterate (Add_Size'Access);
+         return Total;
+      end Size_Freed;
 
       -------------------------------
       -- Process_Folder_Deletions --
@@ -2153,41 +2192,6 @@ package body Defol is
 
       procedure Process_Folder_Deletions
       is
-         Doomed : Item_Sets.Set;
-         --  A folder may be duplicated in several others, but it can be
-         --  deleted only once.
-
-         Links  : Id_Counters.Map;
-         --  Hard links in those folders
-
-         function Is_Deleted (Item : Item_Ptr) return Boolean
-         is (Item.Kind = File
-             and then Item.Parent /= null
-             and then Doomed.Contains (Item.Parent));
-         --  Fully duplicated folders don't have subfolders
-
-         -----------------
-         -- Count_Links --
-         -----------------
-
-         procedure Count_Links (Item : Item_Ptr) is
-         begin
-            if Is_Deleted (Item) then
-               Count_Link (Links, Item);
-            end if;
-         end Count_Links;
-
-         ----------------
-         -- Count_Size --
-         ----------------
-
-         procedure Count_Size (Item : Item_Ptr) is
-         begin
-            if Is_Deleted (Item) and then Frees_Data (Links, Item) then
-               Folders_Size_Freed := Folders_Size_Freed + Item.Size;
-            end if;
-         end Count_Size;
-
          ---------------------
          -- Process_Overlap --
          ---------------------
@@ -2214,21 +2218,16 @@ package body Defol is
 
             --  Take note of the folder if we identified a target
             if Delete_Dirs_Mode and then Dir_To_Delete /= null then
-               Doomed.Include (Dir_To_Delete);
+               Doomed_Folders.Include (Dir_To_Delete);
+               --  It may be duplicated in several others, but it can be
+               --  deleted only once.
             end if;
          end Process_Overlap;
 
       begin
          Iterate_Overlaps (Process_Overlap'Access);
 
-         if Doomed.Is_Empty then
-            return;
-         end if;
-
-         Defol.Items.Iterate (Count_Links'Access);
-         Defol.Items.Iterate (Count_Size'Access);
-
-         for Dir of Doomed loop
+         for Dir of Doomed_Folders loop
             Logger.Info ("Enqueuing: DEL"
                   & (if not Dewit_Mode then " (mock)" else "")
                   & " folder: " & Dir.Path);
@@ -2243,6 +2242,33 @@ package body Defol is
 
       procedure Report_Deletion_Summary
       is
+
+         ---------------------
+         -- Is_Deleted_File --
+         ---------------------
+
+         function Is_Deleted_File (Item : Item_Ptr) return Boolean
+         is (Delete_Files_Mode
+             and then Item.Outcome in Defol_Treemap.Deleted_Statuses
+             and then not Not_Deleted.Contains (Item));
+
+         --------------------------
+         -- Is_In_Deleted_Folder --
+         --------------------------
+
+         function Is_In_Deleted_Folder (Item : Item_Ptr) return Boolean
+         is (Item.Kind = File
+             and then Item.Parent /= null
+             and then Doomed_Folders.Contains (Item.Parent)
+             and then (not Not_Deleted.Contains (Item.Parent)
+                       or else Den.Kind (Item.Path) = Nothing));
+         --  Fully duplicated folders don't have subfolders. When there's an
+         --  error, some of their files may have been deleted anyway.
+
+         Files_Size   : constant String :=
+                          Image (Size_Freed (Is_Deleted_File'Access));
+         Folders_Size : constant String :=
+                          Image (Size_Freed (Is_In_Deleted_Folder'Access));
       begin
          --  Report deletion summary
          if Delete_Files_Mode or else Delete_Dirs_Mode then
@@ -2250,13 +2276,13 @@ package body Defol is
             if Dewit_Mode then
                GNAT.IO.Put_Line ("Deletion Summary:");
                GNAT.IO.Put_Line ("  Files deleted by --delete-files:"
-                                 & Files_To_Delete'Image);
+                                 & Files_Deleted_Count'Image);
                GNAT.IO.Put_Line ("  File space freed: "
-                                 & To_GB (Files_Size_Freed) & " GB");
+                                 & Files_Size);
                GNAT.IO.Put_Line ("  Folders deleted by --delete-dirs:"
-                                 & Folders_To_Delete'Image);
+                                 & Folders_Deleted_Count'Image);
                GNAT.IO.Put_Line ("  Folder space freed: "
-                                 & To_GB (Folders_Size_Freed) & " GB");
+                                 & Folders_Size);
             else
                GNAT.IO.Put_Line
                  ("Dry-run Summary (use --dewit to actually delete):");
@@ -2265,28 +2291,34 @@ package body Defol is
                   & Files_To_Delete'Image);
                GNAT.IO.Put_Line
                  ("  File space that would be freed: "
-                  & To_GB (Files_Size_Freed) & " GB");
+                  & Files_Size);
                GNAT.IO.Put_Line
                  ("  Folders that would be deleted by --delete-dirs: "
                   & Folders_To_Delete'Image);
                GNAT.IO.Put_Line
                  ("  Folder space that would be freed: "
-                  & To_GB (Folders_Size_Freed) & " GB");
+                  & Folders_Size);
             end if;
             GNAT.IO.Put_Line
               ("  (Folder deletion sizes are included in file deletion"
                & " sizes)");
-
-            --  Report any errors
-            if not Deletion_Errors.Is_Empty then
-               GNAT.IO.Put_Line ("");
-               GNAT.IO.Put_Line ("Errors encountered:");
-               for Err of Deletion_Errors loop
-                  GNAT.IO.Put_Line ("  " & Err);
-               end loop;
-            end if;
          end if;
       end Report_Deletion_Summary;
+
+      ----------------------------
+      -- Report_Deletion_Errors --
+      ----------------------------
+
+      procedure Report_Deletion_Errors is
+      begin
+         if not Deletion_Errors.Is_Empty then
+            GNAT.IO.Put_Line ("");
+            GNAT.IO.Put_Line ("Errors encountered:");
+            for Err of Deletion_Errors loop
+               GNAT.IO.Put_Line ("  " & Err);
+            end loop;
+         end if;
+      end Report_Deletion_Errors;
 
       -----------------------------
       -- Dequeue_For_Deletion --
@@ -2300,26 +2332,9 @@ package body Defol is
             LLI (Files_To_Delete + Folders_To_Delete);
       begin
          if not Deletion_Queue.Is_Empty then
-            declare
-               Path_Str : constant String := Deletion_Queue.First_Element;
-            begin
-               Path := To_Unbounded_String (Path_Str);
-               Deletion_Queue.Delete_First;
-
-               --  Determine the kind and increment appropriate counter
-               case Den.Kind (Path_Str) is
-                  when Den.File =>
-                     Files_Deleted_Count := Files_Deleted_Count + 1;
-                  when Den.Directory =>
-                     Folders_Deleted_Count := Folders_Deleted_Count + 1;
-                  when others =>
-                     --  Unknown kind, count as error
-                     Logger.Debug ("Unknown kind for deletion path: "
-                                   & Path_Str);
-                     --  No need to count, the Deleter task will do this check
-                     --  again and report the error.
-               end case;
-            end;
+            Path := To_Unbounded_String (Deletion_Queue.First_Element);
+            Deletion_Queue.Delete_First;
+            Deletions_Started := Deletions_Started + 1;
          else
             Path := To_Unbounded_String ("");  -- Empty string signals shutdown
          end if;
@@ -2333,9 +2348,8 @@ package body Defol is
             then
                Logger.Step
                ("Deleting",
-                  LLI (Files_Deleted_Count + Folders_Deleted_Count), Total,
-                  Counter (LLI (Files_Deleted_Count + Folders_Deleted_Count),
-                           Total));
+                  LLI (Deletions_Started), Total,
+                  Counter (LLI (Deletions_Started), Total));
             end if;
          end if;
       end Dequeue_For_Deletion;
@@ -2349,13 +2363,28 @@ package body Defol is
          Deletion_Queue_Shutdown := True;
       end Shutdown_Deletion_Queue;
 
+      ---------------------
+      -- Report_Deletion --
+      ---------------------
+
+      procedure Report_Deletion (Kind : Den.Kinds) is
+      begin
+         if Kind = File then
+            Files_Deleted_Count := Files_Deleted_Count + 1;
+         else
+            Folders_Deleted_Count := Folders_Deleted_Count + 1;
+         end if;
+      end Report_Deletion;
+
       ----------------------------
       -- Report_Deletion_Error --
       ----------------------------
 
-      procedure Report_Deletion_Error (Error_Msg : String) is
+      procedure Report_Deletion_Error (Path : Den.Path; Error_Msg : String) is
       begin
-         Deletion_Errors.Append (Error_Msg);
+         Deletion_Errors.Append ("Failed to delete " & Path & ": "
+                                 & Error_Msg);
+         Not_Deleted.Include (Defol.Items.Get (Path));
       end Report_Deletion_Error;
 
    end Pending_Items;
