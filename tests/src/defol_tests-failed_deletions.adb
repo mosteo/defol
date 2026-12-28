@@ -4,6 +4,8 @@ with AAA.Strings; use AAA.Strings;
 
 with Defol_Tests.Runs;
 
+with GNAT.IO;
+
 procedure Defol_Tests.Failed_Deletions is
 
    --  Only what is really deleted must be counted as such
@@ -22,9 +24,14 @@ procedure Defol_Tests.Failed_Deletions is
                     Count   : String;
                     Space   : String) is
    begin
-      Assert (Contains (Box.Output, Closing), Box.Output);
-      Assert (Box.Printed (Kind & Count), Box.Output);
-      Assert (Box.Printed (Space), Box.Output);
+      if not Contains (Box.Output, Closing)
+        or else not Box.Printed (Kind & Count)
+        or else not Box.Printed (Space)
+      then
+         GNAT.IO.Put_Line (Box.Output);
+         raise Program_Error with
+           "Expected: " & Closing & "; " & Kind & Count & "; " & Space;
+      end if;
    end Check;
 
    -----------

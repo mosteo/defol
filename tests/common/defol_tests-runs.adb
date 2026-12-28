@@ -360,9 +360,12 @@ package body Defol_Tests.Runs is
       This.Enter;
       This.Locked.Append (Path);
       if On_Windows then
+         --  Having either permission is enough to delete something: the one
+         --  of its folder to delete contents, or its own one.
          Execute ("icacls", To_Vector (Native (Path))
-                  & "/deny" & (Everyone & ":(OI)(CI)(NP)(DE,DC)"));
-         --  Applied also to its direct contents
+                  & "/deny" & (Everyone & ":(DC)"));
+         Execute ("icacls", To_Vector (Native (Path & "/*"))
+                  & "/deny" & (Everyone & ":(DE)"));
       else
          Execute ("chmod", To_Vector ("555") & Path);
       end if;

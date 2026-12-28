@@ -64,8 +64,8 @@ package Defol_Tests.Runs is
 
    procedure Prevent_Deletions (This : in out Sandbox;
                                 Path : String);
-   --  Of anything directly in an existing folder, but not deeper. It can't
-   --  work when running as root.
+   --  Of anything that is now directly in an existing folder, but not deeper.
+   --  It can't work when running as root.
 
    procedure Make_Read_Only (This : in out Sandbox;
                              Path : String);
