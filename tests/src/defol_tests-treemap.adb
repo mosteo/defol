@@ -1,7 +1,6 @@
 pragma Alire_Test;
 
 with Ada.Strings.Fixed;
-with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 
 with AnsiAda;
 
@@ -15,9 +14,12 @@ procedure Defol_Tests.Treemap is
 
    LF : constant Character := ASCII.LF;
 
-   function U (S          : Wide_Wide_String;
-               Output_BOM : Boolean := False) return String
-               renames Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Encode;
+   --------------
+   -- Contains --
+   --------------
+
+   function Contains (Text, Pattern : String) return Boolean
+   is (Ada.Strings.Fixed.Index (Text, Pattern) > 0);
 
    ------------
    -- Render --
@@ -46,21 +48,16 @@ procedure Defol_Tests.Treemap is
             Assert (Used = Width,
                     "Expected width" & Width'Image & " but got" & Used'Image
                     & " in: " & Text);
-            Assert (Mode = ANSI
+            Assert (Mode /= Plain
                     or else (for all Char of Text => Char in ' ' .. '~'),
                     "Not plain: " & Text);
+            Assert (Mode = ANSI
+                    or else not Contains (Line (Map, Row), "" & ASCII.ESC));
          end;
       end loop;
 
       return Lines (1);
    end Render;
-
-   --------------
-   -- Contains --
-   --------------
-
-   function Contains (Text, Pattern : String) return Boolean
-   is (Ada.Strings.Fixed.Index (Text, Pattern) > 0);
 
    ------------------
    -- Assert_Equal --
@@ -98,6 +95,21 @@ procedure Defol_Tests.Treemap is
          "|............==||=============||############|" & LF &
          "|======........||=============||############|" & LF &
          "+--------------++-------------++------------+" & LF);
+      Assert_Equal
+        (Render (Root, 45, 4, UTF8),
+         U ("┌2021──────────┐┌░2019░───────┐┌█backup█────┐") & LF &
+         U ("│············░░││░░░░░░░░░░░░░││████████████│") & LF &
+         U ("│░░░░░░········││░░░░░░░░░░░░░││████████████│") & LF &
+         U ("└──────────────┘└─────────────┘└────────────┘") & LF);
+
+      --  Colors are the only difference in the fills
+      Assert_Equal (AnsiAda.Scrub (Sample (Unmatched, ANSI)), U ("·"));
+      for Status in Statuses loop
+         Assert_Equal (AnsiAda.Scrub (Sample (Status, ANSI)),
+                       Sample (Status, UTF8));
+         Assert (Contains (Sample (Status, ANSI), "" & ASCII.ESC));
+      end loop;
+
       Assert (Size (Root) = 600);
       Assert (Usage (Root) = (Unmatched => (150, 2),
                               Kept      => (260, 2),
@@ -189,6 +201,10 @@ procedure Defol_Tests.Treemap is
                     "+#dir#-----+" & LF &
                     "|%%%%%#####|" & LF &
                     "+----------+" & LF);
+      Assert (Contains (Render (Root, 12, 3, UTF8), U ("│▓▓▓▓▓█████│")));
+      for Status in Statuses loop
+         Assert (not Contains (Sample (Status, UTF8), "" & ASCII.ESC));
+      end loop;
    end Links;
 
    ---------------
@@ -343,6 +359,9 @@ procedure Defol_Tests.Treemap is
       Assert (Contains (Render (Root, 120, 12), "#esc?[2J?#"));
       Assert (Contains (Render (Root, 120, 12), "~#"));
       Assert (Contains (Render (Root, 120, 12, ANSI), U ("canción")));
+      Assert (Contains (Render (Root, 120, 12, UTF8), U ("█canción█")));
+      Assert (Contains (Render (Root, 120, 12, UTF8), U ("█日本語")));
+      Assert (Contains (Render (Root, 120, 12, UTF8), U ("…█")));
    end Names;
 
    ----------------

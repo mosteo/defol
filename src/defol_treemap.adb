@@ -98,10 +98,10 @@ package body Defol_Treemap is
                 when Kept      => "=",
                 when Linked    => "%",
                 when Doomed    => "#"),
-          when ANSI  =>
+          when UTF8 | ANSI =>
             (case Status is
-                when Unmatched => U ("░"),
-                when Kept      => U ("▒"),
+                when Unmatched => U ("·"),
+                when Kept      => U ("░"),
                 when Linked    => U ("▓"),
                 when Doomed    => U ("█")));
 
@@ -134,7 +134,7 @@ package body Defol_Treemap is
    function Paint (Text  : String;
                    Style : Styles;
                    Mode  : Modes) return String
-   is (if Mode = Plain or else Sequence (Style) = ""
+   is (if Mode /= ANSI or else Sequence (Style) = ""
        then Text
        else Sequence (Style) & Text & AnsiAda.Reset);
 
@@ -197,7 +197,7 @@ package body Defol_Treemap is
    function Sample_Name (Name   : String;
                          Status : Name_Statuses;
                          Mode   : Modes) return String
-   is (if Mode = Plain
+   is (if Mode /= ANSI
        then Glyph (Status, Mode) & Name & Glyph (Status, Mode)
        else Paint (Name, Name_Style (Status), Mode));
 
@@ -547,10 +547,10 @@ package body Defol_Treemap is
                          Width : Positive)
    is
       Marked : constant Boolean :=
-                 This.Mode = Plain and then Style in Name_Kept | Name_Doomed;
+                 This.Mode /= ANSI and then Style in Name_Kept | Name_Doomed;
       Mark   : constant String :=
                  Glyph ((if Style = Name_Doomed then Doomed else Kept),
-                        Plain);
+                        This.Mode);
 
       Room   : constant Positive := (if Marked then Width - 2 else Width);
       --  For the text itself

@@ -46,6 +46,16 @@ begin
    Assert (not Contains (Box.Output, "all of it would be deleted"));
    Assert (Box.Reported ("target/same", "dele") = 1);
 
+   --  UTF-8 characters, without any escape sequences
+
+   Box.Run ("-q --map --map-style utf8 keep target");
+   Assert (Box.Printed (U ("█ matched, to be deleted 0 B 0 33 B 4")));
+   Assert (Contains (Box.Output, U ("┌█same█─")));
+   Assert (Contains (Box.Output, U ("┌copies─")));
+   Assert (Contains (Box.Output, U ("folders: ░kept░ █to be deleted█")));
+   Assert (not Contains (Box.Output, "" & ASCII.ESC));
+   Assert (Box.Run ("-q --map --map-style other keep target") = 1);
+
    --  Reversed
 
    Box.Run ("-q --map -p keep target");

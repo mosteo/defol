@@ -230,6 +230,14 @@ if the `NO_COLOR` environment variable is set, it is plain ASCII. Use
 `--map-style ansi` or `--map-style ascii` to force either one. The width is
 that of the terminal, unless the `COLUMNS` environment variable is exported.
 
+Use `--map-style utf8` for Unicode characters without colors or any other
+escape sequences, for example to save the map in a file or to paste it
+elsewhere. The names of fully duplicated folders are marked as in `█name█`.
+
+Both `ansi` and `utf8` use the same fills: `·` for unmatched files, `░` for
+matched files to be kept, `▓` for hard links that don't free any space, and `█`
+for files to be deleted.
+
 The map is only for viewing, so it can't be combined with deletion options.
 
 ## Deletion of Duplicates

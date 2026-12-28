@@ -12,7 +12,8 @@ package Defol_Treemap is
 
    type Modes is
      (Plain, --  Pure ASCII, no colors
-      ANSI); --  Colors and Unicode blocks
+      UTF8,  --  Unicode blocks, no colors nor any other escape sequences
+      ANSI); --  Same, but with colors
 
    type Statuses is
      (Unmatched, --  Not found elsewhere, or not compared
@@ -104,7 +105,8 @@ package Defol_Treemap is
 
    function Line (This : Canvas; Row : Positive) return String
      with Pre => Row <= This.Height;
-   --  UTF-8 and with ANSI sequences, or plain ASCII, depending on the mode
+   --  UTF-8 with or without ANSI sequences, or plain ASCII, depending on the
+   --  mode.
 
    -------------
    -- Legends --

@@ -248,7 +248,7 @@ begin
    AP.Add_Option (Make_String_Option ("auto"),
                   Name         => Switch_Map_Style,
                   Long_Option  => "map-style",
-                  Usage        => "Style of the map: ansi, ascii or auto"
+                  Usage        => "Style of the map: ansi, ascii, utf8 or auto"
                                   & " (default: auto, ansi if in a"
                                   & " terminal and NO_COLOR is unset)");
 
@@ -452,10 +452,13 @@ begin
       begin
          if Style = "ansi" then
             return Defol_Treemap.ANSI;
+         elsif Style = "utf8" then
+            return Defol_Treemap.UTF8;
          elsif Style = "ascii" then
             return Defol_Treemap.Plain;
          elsif Style /= "auto" then
-            Error_Exit ("--map-style must be one of: auto, ansi, ascii");
+            Error_Exit
+              ("--map-style must be one of: auto, ansi, ascii, utf8");
          end if;
 
          return (if Defol_Terminal.Is_TTY and then Value ("NO_COLOR", "") = ""
