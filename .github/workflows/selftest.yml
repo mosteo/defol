@@ -48,7 +48,10 @@ jobs:
       - name: Build project
         run: alr build --validation
 
-      - name: Run tests
+      - name: Run test suite
+        run: alr -n test
+
+      - name: Run on test cases
         run: bin/defol tests/cases
         shell: bash
 
