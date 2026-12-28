@@ -3,9 +3,11 @@ with AAA.Strings;
 private with Ada.Finalization;
 private with Ada.Strings.Unbounded;
 
-private with GNAT.OS_Lib;
+with GNAT.OS_Lib;
 
 package Defol_Tests.Runs is
+
+   On_Windows : constant Boolean := GNAT.OS_Lib.Directory_Separator = '\';
 
    --  Run the actual defol executable on temporary files. Linking the Defol
    --  generic into a test isn't practical as it launches tasks on elaboration.
@@ -47,7 +49,24 @@ package Defol_Tests.Runs is
    --  Prevent reading an existing file or folder. It can't work when running
    --  as root.
 
-   Has_Pipes : constant Boolean;
+   type Folder_Links is (Symbolic, Junction);
+
+   Last_Folder_Link : constant Folder_Links :=
+                        (if On_Windows then Junction else Symbolic);
+   --  Junctions exist only in Windows, where anybody can create them
+
+   procedure Add_Folder_Link (This   : in out Sandbox;
+                              Path   : String;
+                              Target : String;
+                              Kind   : Folder_Links)
+     with Pre => Kind <= Last_Folder_Link;
+   --  As Add_Soft_Link, but the target must be an existing folder
+
+   procedure Make_Read_Only (This : in out Sandbox;
+                             Path : String);
+   --  Prevent changes in an existing file
+
+   Has_Pipes : constant Boolean := not On_Windows;
    --  Windows doesn't have anything like them in folders
 
    procedure Add_Pipe (This : in out Sandbox;
@@ -91,15 +110,11 @@ private
 
    use Ada.Strings.Unbounded;
 
-   On_Windows : constant Boolean := GNAT.OS_Lib.Directory_Separator = '\';
-
-   Has_Pipes : constant Boolean := not On_Windows;
-
    type Sandbox is new Ada.Finalization.Limited_Controlled with record
       Path    : Unbounded_String; --  Absolute
       Output  : Unbounded_String;
-      Special : AAA.Strings.Vector; --  Pipes and symbolic links
-      Locked  : AAA.Strings.Vector; --  Unreadable files and folders
+      Special : AAA.Strings.Vector; --  Pipes and links other than hard
+      Locked  : AAA.Strings.Vector; --  Unreadable or read-only
    end record;
 
    overriding procedure Finalize (This : in out Sandbox);

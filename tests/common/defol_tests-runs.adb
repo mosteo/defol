@@ -151,13 +151,15 @@ package body Defol_Tests.Runs is
       ------------
 
       procedure Unlock (Path : String) is
-         Unused : constant Boolean :=
-                    (if On_Windows
-                     then Execute ("icacls", To_Vector (Native (Path))
-                                   & "/remove:d" & Everyone)
-                     else Execute ("chmod", To_Vector ("700") & Path));
+         Unused : Boolean;
       begin
-         null;
+         if On_Windows then
+            Unused := Execute ("icacls", To_Vector (Native (Path))
+                               & "/remove:d" & Everyone);
+            Unused := Execute ("attrib", To_Vector ("-R") & Native (Path));
+         else
+            Unused := Execute ("chmod", To_Vector ("700") & Path);
+         end if;
       end Unlock;
 
       -----------------
@@ -178,7 +180,9 @@ package body Defol_Tests.Runs is
    begin
       if This.Path /= "" then
          for Path of This.Locked loop
-            Unlock (Path);
+            if Dirs.Exists (Path) then
+               Unlock (Path);
+            end if;
          end loop;
          for Path of This.Special loop
             Delete_Link (Path);
@@ -240,6 +244,44 @@ package body Defol_Tests.Runs is
          Execute ("ln", To_Vector ("-s") & Target & Path);
       end if;
    end Add_Soft_Link;
+
+   ---------------------
+   -- Add_Folder_Link --
+   ---------------------
+
+   procedure Add_Folder_Link (This   : in out Sandbox;
+                              Path   : String;
+                              Target : String;
+                              Kind   : Folder_Links) is
+   begin
+      This.Enter;
+      case Kind is
+         when Symbolic =>
+            This.Add_Soft_Link (Path, Target);
+         when Junction =>
+            This.Special.Append (Path);
+            Execute ("cmd", Mklink & "/J" & Native (Path)
+                     & Dirs.Full_Name
+                         (Dirs.Containing_Directory (Path) & "/" & Target));
+            --  They always store an absolute path
+      end case;
+   end Add_Folder_Link;
+
+   --------------------
+   -- Make_Read_Only --
+   --------------------
+
+   procedure Make_Read_Only (This : in out Sandbox;
+                             Path : String) is
+   begin
+      This.Enter;
+      This.Locked.Append (Path);
+      if On_Windows then
+         Execute ("attrib", To_Vector ("+R") & Native (Path));
+      else
+         Execute ("chmod", To_Vector ("444") & Path);
+      end if;
+   end Make_Read_Only;
 
    -----------------
    -- Is_Readable --
