@@ -238,8 +238,11 @@ be shown separately.
 
 In a terminal, the map uses colors and Unicode characters. When redirected, or
 if the `NO_COLOR` environment variable is set, it is plain ASCII. Use
-`--map-style ansi` or `--map-style ascii` to force either one. The width is
-that of the terminal, unless the `COLUMNS` environment variable is exported.
+`--map-style ansi` or `--map-style ascii` to force either one.
+
+The width of the map is that of the terminal, or 80 characters when redirected.
+Use `--map-width N` to set another one, between 24 and 400, or export the
+`COLUMNS` environment variable. The former takes precedence.
 
 Use `--map-style utf8` for Unicode characters without colors or any other
 escape sequences, for example to save the map in a file or to paste it
@@ -270,7 +273,10 @@ cat defol_report.txt | grep MATCHED_IN_ANOTHER | cut -d' ' -f5- | while read fil
 # Replace ls -l with rm -i to interactively delete files or -f to force deletion
 ```
 
-File deletions are normally carried out after matching. When `--now` is used on top of `--dewit`, file deletions enqueued during matching are performed immediately, while directory deletions are still carried out after matching has completed.
+File deletions are normally carried out after matching. When `--now` is used on
+top of `--dewit`, file deletions enqueued during matching are performed
+immediately, while directory deletions are still carried out after matching has
+completed. Hence, `--now` also requires `--delete-files` or `--delete`.
 
 ## Disclaimer of Warranty
 

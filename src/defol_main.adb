@@ -44,8 +44,8 @@ is
    Switch_Quiet        : constant String := "quiet";
    Switch_Verbose      : constant String := "verbose";
    Switch_Debug        : constant String := "debug";
-   Switch_Family       : constant String := "family";
-   Switch_Outsiders    : constant String := "outsiders";
+   Switch_Family       : constant String := "match-intra-tree";
+   Switch_Outsiders    : constant String := "match-outsiders";
    Switch_Ratio        : constant String := "dirminratio";
    Switch_Dirsize      : constant String := "dirmindupsize";
    Switch_Delete_Files : constant String := "delete-files";
@@ -65,6 +65,7 @@ is
    Switch_Jobs         : constant String := "jobs";
    Switch_Map          : constant String := "map";
    Switch_Map_Style    : constant String := "map-style";
+   Switch_Map_Width    : constant String := "map-width";
 
    package String_Vectors is
      new Ada.Containers.Indefinite_Vectors (Positive, String);
@@ -107,14 +108,15 @@ begin
                   Short_Option => 'i',
                   Long_Option  => "match-intra-tree",
                   Usage        => "Match files in same subtree"
-                                  & " (when more than one root given)");
+                                  & " (requires multiple roots, as with one"
+                                  & " it is always the case)");
 
    AP.Add_Option (Make_Boolean_Option (False),
                   Name         => Switch_Outsiders,
                   Short_Option => 'o',
                   Long_Option  => "match-outsiders",
-                  Usage        => "In multi-root mode, allow matches"
-                                  & " between non-primary roots");
+                  Usage        => "Allow matches between non-primary roots"
+                                  & " (requires at least three roots)");
 
    AP.Add_Option (Make_Natural_Option (1),
                   Name         => Switch_Min_Size,
@@ -208,7 +210,7 @@ begin
                   Name        => Switch_Now,
                   Long_Option => "now",
                   Usage       => "Delete files immediately during matching"
-                                 & " (only effective with --dewit;"
+                                 & " (requires --dewit and file deletion;"
                                  & " directory deletions are still deferred)");
 
    AP.Add_Option (Make_Boolean_Option (False),
@@ -245,7 +247,7 @@ begin
                   Name         => Switch_Summary_Depth,
                   Long_Option  => "summary-depth",
                   Usage        => "Levels of folders in the summary"
-                                  & " (default: 1)");
+                                  & " (default: 1; requires --summary)");
 
    AP.Add_Option (Make_Boolean_Option (False),
                   Name         => Switch_List_Unmatched,
@@ -267,7 +269,16 @@ begin
                   Long_Option  => "map-style",
                   Usage        => "Style of the map: ansi, ascii, utf8 or auto"
                                   & " (default: auto, ansi if in a"
-                                  & " terminal and NO_COLOR is unset)");
+                                  & " terminal and NO_COLOR is unset;"
+                                  & " requires --map)");
+
+   AP.Add_Option (Make_Natural_Option (0),
+                  Name         => Switch_Map_Width,
+                  Long_Option  => "map-width",
+                  Usage        => "Width of the whole map, in characters"
+                                  & " (default: the COLUMNS environment"
+                                  & " variable if exported, or the width of"
+                                  & " the terminal, or 80; requires --map)");
 
    --  AP.Append_Positional(Make_String_Option ("."), "FIRST_ROOT");
    AP.Allow_Tail_Arguments ("PATH");
@@ -396,6 +407,22 @@ begin
          GNAT.OS_Lib.OS_Exit (1);
       end Error_Exit;
 
+      -------------
+      -- Require --
+      -------------
+
+      procedure Require (Switch    : String;
+                         Condition : Boolean;
+                         Needed    : String)
+      is
+         --  Reject switches that would be ignored because of something else
+         --  missing in the command line, even if their value is the default.
+      begin
+         if AP (Switch).Set and then not Condition then
+            Error_Exit ("--" & Switch & " requires " & Needed);
+         end if;
+      end Require;
+
       --  Collect, normalize, and deduplicate root paths from the command line.
       --  Handles: empty args (default to '.'), duplicate paths (warn + skip),
       --  paths-inside-other-paths (error), and softlinks (warn + skip).
@@ -464,6 +491,8 @@ begin
 
       Valid_Roots : constant String_Vectors.Vector := Build_Roots;
 
+      Several_Roots : constant Boolean := Natural (Valid_Roots.Length) > 1;
+
       ---------------
       -- Map_Style --
       ---------------
@@ -499,7 +528,7 @@ begin
          Namesake          => Namesake_Mode,
          Same_Path         => Same_Path_Mode,
          Max_Jobs          => Jobs_Mode,
-         Match_Family      => Natural (Valid_Roots.Length) < 2
+         Match_Family      => not Several_Roots
                               or else AP.Boolean_Value (Switch_Family),
          Match_Outsiders   => AP.Boolean_Value (Switch_Outsiders),
          Delete_Files_Mode => Delete_Files_Mode,
@@ -523,6 +552,8 @@ begin
 
       --  Instantiate the deleting package which creates a single deleter task
       package Defol_Deleting is new Defol_Instance.Deleting;
+
+      package Defol_Mapping is new Defol_Instance.Mapping;
    begin
       --  Validate some arguments. Although we have already launched tasks, in
       --  case of failure we are going to exit with code 1, so no harm is done.
@@ -562,36 +593,33 @@ begin
                AP.String_Value (Switch_Ratio));
       end;
 
-      --  Validate: --dewit requires at least one deletion switch
-      if Dewit_Mode
-        and then not Delete_Files_Mode
-        and then not Delete_Dirs_Mode
-      then
-         Error_Exit
-           ("--dewit requires at least one of: " &
-            "--delete-files, --delete-dirs, --delete");
-      end if;
-
       --  Validate: files in the same tree can't have the same relative path
-      if Same_Path_Mode then
-         if AP.Boolean_Value (Switch_Family) then
-            Error_Exit
-              ("--same-path cannot be combined with --match-intra-tree");
-         elsif Natural (Valid_Roots.Length) < 2 then
-            Error_Exit ("--same-path requires multiple roots");
-         end if;
+      if Same_Path_Mode and then AP.Boolean_Value (Switch_Family) then
+         Error_Exit
+           ("--same-path cannot be combined with --match-intra-tree");
       end if;
 
-      --  Validate: these refer to the trees where deletions would happen
-      if Natural (Valid_Roots.Length) < 2 then
-         if Summary_Mode then
-            Error_Exit ("--summary requires multiple roots");
-         elsif List_Unmatched_Mode then
-            Error_Exit ("--list-unmatched requires multiple roots");
-         end if;
-      end if;
+      --  Validate: switches that depend on the number of roots
+      Require (Switch_Same_Path, Several_Roots, "multiple roots");
+      Require (Switch_Family, Several_Roots, "multiple roots");
+      Require (Switch_Summary, Several_Roots, "multiple roots");
+      Require (Switch_List_Unmatched, Several_Roots, "multiple roots");
+      Require (Switch_Target_Primary, Several_Roots, "multiple roots");
+      Require (Switch_Outsiders, Natural (Valid_Roots.Length) > 2,
+               "at least three roots");
+
+      --  Validate: switches that depend on other switches
+      Require (Switch_Dewit, Delete_Files_Mode or else Delete_Dirs_Mode,
+               "at least one of: --delete-files, --delete-dirs, --delete");
+      Require (Switch_Now, Dewit_Mode, "--dewit");
+      Require (Switch_Now, Delete_Files_Mode,
+               "at least one of: --delete-files, --delete");
+      Require (Switch_Summary_Depth, Summary_Mode, "--summary");
+      Require (Switch_Map_Style, Map_Mode, "--map");
+      Require (Switch_Map_Width, Map_Mode, "--map");
 
       --  Validate: report destination
+      Require (Switch_Report, Report_Path /= "", "a file name");
       if No_Report_Mode then
          if Report_Path /= "" then
             Error_Exit ("--no-report cannot be combined with --report");
@@ -621,12 +649,14 @@ begin
                   Den.Kind (Path) /= Den.Directory)
          then
             Error_Exit ("--map only works with folders");
+         elsif AP (Switch_Map_Width).Set
+           and then AP.Integer_Value (Switch_Map_Width)
+                      not in Defol_Mapping.Widths
+         then
+            Error_Exit ("--map-width must be between"
+                        & Defol_Mapping.Widths'First'Image & " and"
+                        & Defol_Mapping.Widths'Last'Image);
          end if;
-      end if;
-
-      --  Warn when --now is used without --dewit: it will not delete anything
-      if Now_Mode and then not Dewit_Mode then
-         Logger.Warning ("--now without --dewit will not delete anything");
       end if;
 
       Simple_Logging.Is_TTY := True;
@@ -651,23 +681,10 @@ begin
          Simple_Logging.Level := Simple_Logging.Detail;
       end if;
 
-      Single_Root := Natural (Valid_Roots.Length) < 2;
+      Single_Root := not Several_Roots;
 
       if Valid_Roots.Is_Empty then
          Logger.Error ("No valid roots to process");
-         GNAT.OS_Lib.OS_Exit (1);
-      end if;
-
-      --  Validate: --target-primary requires multiple roots
-      if Target_Primary_Mode and then Single_Root then
-         Logger.Error ("--target-primary requires multiple roots");
-         GNAT.OS_Lib.OS_Exit (1);
-      end if;
-
-      --  Validate: --match-outsiders requires multiple roots
-      if AP.Boolean_Value (Switch_Outsiders) and then Single_Root then
-         Logger.Error
-           ("--match-outsiders requires multiple roots");
          GNAT.OS_Lib.OS_Exit (1);
       end if;
 
@@ -813,11 +830,8 @@ begin
       end if;
 
       if Map_Mode then
-         declare
-            package Defol_Mapping is new Defol_Instance.Mapping;
-         begin
-            Defol_Mapping.Print_Map (Map_Drawing);
-         end;
+         Defol_Mapping.Print_Map
+           (Map_Drawing, AP.Integer_Value (Switch_Map_Width));
       end if;
 
       --  Perform cleanup if requested
