@@ -80,6 +80,8 @@ begin
    Box.Run ("--quiet keep target");
    Assert (Box.Output = "", Box.Output);
    Assert (Box.Reported = 2);
+   Box.Run ("--quiet keep target target");
+   Assert (Box.Output = "", Box.Output);
    Box.Run ("--quiet --map keep target");
    Check ("--quiet --map");
 

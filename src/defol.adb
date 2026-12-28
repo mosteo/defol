@@ -75,6 +75,8 @@ package body Defol is
       procedure Completed (Info : String) is
       begin
          if SL.Is_TTY then
+            Progress.Step (Clear => True);
+            --  Otherwise some of the previous text might remain after Info
             Progress.New_Line (Info);
          else
             --  Simple_Logging would print only an empty line
@@ -483,6 +485,7 @@ package body Defol is
           Id      => Next_Item_Id,
           Kind    => Kind,
           Path    => Path,
+          Name_Length => Den.Simple_Name (Path)'Length,
           Size    => Size,
           Start   => <>,
           Ending  => <>,
@@ -542,6 +545,13 @@ package body Defol is
 
    function Data_Size (Item : Item_Ptr) return Sizes
    is (if Item.Kind = File then Item.Size else 0);
+
+   ----------
+   -- Name --
+   ----------
+
+   function Name (Item : Item_Ptr) return String
+   is (Item.Path (Item.Path'Last - Item.Name_Length + 1 .. Item.Path'Last));
 
    -------------------
    -- Relative_Path --
@@ -701,7 +711,7 @@ package body Defol is
    is (if Same_Path then
           Relative_Path (Item)
        elsif Namesake then
-          Den.Simple_Name (Item.Path)
+          Name (Item)
        else
           "");
 
@@ -1334,8 +1344,6 @@ package body Defol is
             Sweep_Counts_Above (First.Size - 1);
          end if;
 
-         Progress (First);
-
          Busy_Workers := Busy_Workers - 1;
       end Done;
 
@@ -1466,8 +1474,8 @@ package body Defol is
          end if;
 
          --  Calculate filename size if base names are identical
-         if Den.Simple_Name (First.Path) = Den.Simple_Name (Second.Path) then
-            Filename_Size := Sizes (Den.Simple_Name (First.Path)'Length);
+         if Name (First) = Name (Second) then
+            Filename_Size := Sizes (First.Name_Length);
          end if;
 
          --  Create overlap key (automatically orders directories by ID)
@@ -1686,7 +1694,7 @@ package body Defol is
             First  := P.First;
             Second := P.Second;
             Pairs.Delete_First;
-            Progress (First);
+            Last_Progress_Size := First.Size;
          end;
       end Get;
 
@@ -1800,8 +1808,7 @@ package body Defol is
       -- Progress --
       --------------
 
-      procedure Progress (Item            : Item_Ptr;
-                          Generator_Count : Natural := 0;
+      procedure Progress (Generator_Count : Natural := 0;
                           Generator_Total : Natural := 0) is
          use AAA.Strings;
 
@@ -1847,10 +1854,6 @@ package body Defol is
       begin
          if Acum_Processed > Acum_Size then
             raise Program_Error;
-         end if;
-
-         if Item /= null then
-            Last_Progress_Size := Item.Size;
          end if;
 
          if Generator_Count > 0 then
@@ -2654,11 +2657,10 @@ package body Defol is
 
          declare
             Ancestor : Item_Ptr := Item.Parent;
-            Name_Len : constant Sizes := Sizes (Den.Simple_Name (Path)'Length);
          begin
             while Ancestor /= null loop
                Ancestor.Size := Ancestor.Size + Item.Size;
-               Ancestor.Size := Ancestor.Size + Name_Len;
+               Ancestor.Size := Ancestor.Size + Sizes (Item.Name_Length);
 
                Ancestor := Ancestor.Parent;
             end loop;

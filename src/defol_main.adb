@@ -396,6 +396,22 @@ begin
       GNAT.OS_Lib.OS_Exit (1);
    end if;
 
+   --  This must precede anything that may emit warnings
+
+   if AP.Boolean_Value (Switch_Quiet) then
+      Simple_Logging.Level := Simple_Logging.Error;
+   elsif AP.Boolean_Value (Switch_Debug)
+     or else Exists ("DEFOL_DEBUG")
+   then
+      Simple_Logging.Level := Simple_Logging.Debug;
+   elsif AP.Boolean_Value (Switch_Verbose)
+     or else Exists ("DEFOL_VERBOSE")
+   then
+      Simple_Logging.Level := Simple_Logging.Detail;
+   else
+      Simple_Logging.Level := Simple_Logging.Warning;
+   end if;
+
    declare
       Delete_Files_Mode : constant Boolean :=
         AP.Boolean_Value (Switch_Delete_Files)
@@ -701,24 +717,11 @@ begin
       end if;
 
       Simple_Logging.ASCII_Only := False;
-      Simple_Logging.Level := Simple_Logging.Warning;
       if GNAT.OS_Lib.Pid_To_Integer (GNAT.OS_Lib.Current_Process_Id) mod 2 = 0
       then
          Simple_Logging.Set_Spinner (Simple_Logging.Spinners.Eight_Short);
       else
          Simple_Logging.Set_Spinner (Simple_Logging.Spinners.Eight);
-      end if;
-
-      if AP.Boolean_Value (Switch_Quiet) then
-         Simple_Logging.Level := Simple_Logging.Error;
-      elsif AP.Boolean_Value (Switch_Debug)
-        or else Exists ("DEFOL_DEBUG")
-      then
-         Simple_Logging.Level := Simple_Logging.Debug;
-      elsif AP.Boolean_Value (Switch_Verbose)
-        or else Exists ("DEFOL_VERBOSE")
-      then
-         Simple_Logging.Level := Simple_Logging.Detail;
       end if;
 
       --  Don't show progress when nobody would see it, or wants to
@@ -813,7 +816,7 @@ begin
             exit;
          or
             delay Simple_Logging.Spinner_Period;
-            Pending_Items.Progress (null);
+            Pending_Items.Progress;
          end select;
       end loop;
 

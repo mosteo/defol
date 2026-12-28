@@ -190,6 +190,11 @@ package Defol with Elaborate_Body is
       Id      : Positive;
       Kind    : Den.Kinds;
       Path    : Den.Path (1 .. Len);
+
+      Name_Length : Natural;
+      --  Of the last part of the path. Kept because names are compared for
+      --  every pair of files, and splitting the path is slow.
+
       Size    : Sizes;
       Start   : Lazy_Bytes (Item'Access, Beginning);
       Ending  : Lazy_Bytes (Item'Access, Defol.Ending);
@@ -240,6 +245,9 @@ package Defol with Elaborate_Body is
 
    function Data_Size (Item : Item_Ptr) return Sizes;
    --  The size for files, and 0 for anything else
+
+   function Name (Item : Item_Ptr) return String;
+   --  Last part of its path
 
    function Relative_Path (Item : Item_Ptr) return String;
    --  Path relative to its root; empty for the root itself
@@ -574,9 +582,9 @@ package Defol with Elaborate_Body is
       function Deletion_Errors_Count return Natural;
       --  Deletion_Errors.Length getter
 
-      procedure Progress (Item            : Item_Ptr;
-                         Generator_Count : Natural := 0;
-                         Generator_Total : Natural := 0);
+      procedure Progress (Generator_Count : Natural := 0;
+                          Generator_Total : Natural := 0);
+      --  Show the current progress. It's too slow to do it for every pair.
 
    private
 
