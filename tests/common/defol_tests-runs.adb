@@ -198,14 +198,19 @@ package body Defol_Tests.Runs is
    ----------
 
    function Read (Path : String) return String is
+      --  Line ends are always a single LF, also in Windows
       use Ada.Streams.Stream_IO;
       File : File_Type;
    begin
       Open (File, In_File, Path);
-      return Result : String (1 .. Natural (Size (File))) do
-         String'Read (Stream (File), Result);
+      declare
+         Text : String (1 .. Natural (Size (File)));
+      begin
+         String'Read (Stream (File), Text);
          Close (File);
-      end return;
+         return AAA.Strings.Replace (Text, ASCII.CR & ASCII.LF,
+                                     "" & ASCII.LF);
+      end;
    end Read;
 
    ---------
@@ -277,9 +282,7 @@ package body Defol_Tests.Runs is
           else Trim (Text));
 
    begin
-      return (for some Line of Vector'(Split (Replace (Output (This),
-                                                       "" & ASCII.CR, ""),
-                                              ASCII.LF))
+      return (for some Line of Vector'(Split (Output (This), ASCII.LF))
               => Squeeze (Line) = Words);
    end Printed;
 
@@ -296,7 +299,7 @@ package body Defol_Tests.Runs is
       This.Enter;
 
       return (if Dirs.Exists (File)
-              then Split (Replace (Read (File), "" & ASCII.CR, ""), ASCII.LF)
+              then Split (Read (File), ASCII.LF)
               else Empty_Vector);
       --  It isn't created when there's nothing to report
    end Report_Lines;

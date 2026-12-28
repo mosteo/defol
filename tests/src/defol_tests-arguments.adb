@@ -37,9 +37,7 @@ procedure Defol_Tests.Arguments is
       Box.Run ("-q --map " & Arguments);
 
       return Result : Natural := 0 do
-         for Line of Vector'(Split (Replace (Box.Output, "" & ASCII.CR, ""),
-                                    ASCII.LF))
-         loop
+         for Line of Vector'(Split (Box.Output, ASCII.LF)) loop
             if Line /= "" and then Line (Line'First) in '+' | '|' then
                Assert (Result in 0 | Line'Length);
                Result := Line'Length;
