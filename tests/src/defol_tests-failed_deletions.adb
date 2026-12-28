@@ -55,7 +55,7 @@ procedure Defol_Tests.Failed_Deletions is
       Assert (Box.Printed
               ("Deleting all files marked as 'dele' would free 2.0 KB."));
 
-      Box.Run ("--delete-files --dewit keep target");
+      Assert (Box.Run ("--delete-files --dewit keep target") = 1);
       Check (Box,
              "Deleted 1 files and 0 folders with 1 errors",
              "Files deleted by --delete-files: ", "1",
@@ -64,6 +64,25 @@ procedure Defol_Tests.Failed_Deletions is
       Assert (not Box.Exists ("target/free/small"));
       Assert (Box.Exists ("target/locked/large"));
    end Files;
+
+   -----------
+   -- Quiet --
+   -----------
+
+   procedure Quiet is
+      --  Errors must be shown anyway
+      Box : Runs.Sandbox;
+   begin
+      Box.Add_File ("keep/small", Small);
+      Box.Add_File ("target/small", Small);
+      Box.Prevent_Deletions ("target");
+
+      Box.Run ("-q --delete-files keep target");
+      Assert (Box.Output = "", Box.Output);
+
+      Assert (Box.Run ("-q --delete-files --dewit keep target") = 1);
+      Assert (Contains (Box.Output, "Failed to delete "), Box.Output);
+   end Quiet;
 
    -----------
    -- Links --
@@ -85,7 +104,7 @@ procedure Defol_Tests.Failed_Deletions is
              "Files that would be deleted by --delete-files: ", "2",
              "File space that would be freed: 2.0 KB");
 
-      Box.Run ("--delete-files --dewit keep target");
+      Assert (Box.Run ("--delete-files --dewit keep target") = 1);
       Check (Box,
              "Deleted 1 files and 0 folders with 1 errors",
              "Files deleted by --delete-files: ", "1",
@@ -117,7 +136,7 @@ procedure Defol_Tests.Failed_Deletions is
              "Folders that would be deleted by --delete-dirs: ", "3",
              "Folder space that would be freed: 2.1 KB");
 
-      Box.Run ("-d 1 --delete-dirs --dewit keep target");
+      Assert (Box.Run ("-d 1 --delete-dirs --dewit keep target") = 1);
       Check (Box,
              "Deleted 0 files and 1 folders with 2 errors",
              "Folders deleted by --delete-dirs: ", "1",
@@ -130,6 +149,7 @@ procedure Defol_Tests.Failed_Deletions is
 
 begin
    Files;
+   Quiet;
    Links;
    Folders;
 end Defol_Tests.Failed_Deletions;

@@ -2302,17 +2302,23 @@ package body Defol is
             GNAT.IO.Put_Line
               ("  (Folder deletion sizes are included in file deletion"
                & " sizes)");
-
-            --  Report any errors
-            if not Deletion_Errors.Is_Empty then
-               GNAT.IO.Put_Line ("");
-               GNAT.IO.Put_Line ("Errors encountered:");
-               for Err of Deletion_Errors loop
-                  GNAT.IO.Put_Line ("  " & Err);
-               end loop;
-            end if;
          end if;
       end Report_Deletion_Summary;
+
+      ----------------------------
+      -- Report_Deletion_Errors --
+      ----------------------------
+
+      procedure Report_Deletion_Errors is
+      begin
+         if not Deletion_Errors.Is_Empty then
+            GNAT.IO.Put_Line ("");
+            GNAT.IO.Put_Line ("Errors encountered:");
+            for Err of Deletion_Errors loop
+               GNAT.IO.Put_Line ("  " & Err);
+            end loop;
+         end if;
+      end Report_Deletion_Errors;
 
       -----------------------------
       -- Dequeue_For_Deletion --

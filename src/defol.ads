@@ -578,6 +578,9 @@ package Defol with Elaborate_Body is
       procedure Report_Deletion_Summary;
       --  Report the deletion summary (files and folders)
 
+      procedure Report_Deletion_Errors;
+      --  Say what couldn't be deleted, if anything
+
       function Candidates_Found return Natural;
       --  Cadidates_Count getter
 

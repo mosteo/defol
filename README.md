@@ -333,6 +333,9 @@ top of `--dewit`, file deletions enqueued during matching are performed
 immediately, while directory deletions are still carried out after matching has
 completed. Hence, `--now` also requires `--delete-files` or `--delete`.
 
+If anything can't be deleted, `defol` goes on with the rest, lists the errors
+at the end (also with `--quiet`), and its exit code is 1.
+
 ## Disclaimer of Warranty
 
 There is no warranty for the program, to the extent permitted by applicable
