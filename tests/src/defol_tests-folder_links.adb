@@ -32,6 +32,10 @@ procedure Defol_Tests.Folder_Links is
 
       Box.Run ("-m 0 -d 1 --delete --dewit " & Arguments);
 
+      if Arguments = "." then
+         Assert (Contains (Box.Output, " 1 symbolic links"), Info);
+      end if;
+
       Assert (Box.Exists ("keep/both") or else Box.Exists ("target/both"),
               Info);
       Assert (Box.Exists ("keep/one"), Info);

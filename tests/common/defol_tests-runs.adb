@@ -56,6 +56,19 @@ package body Defol_Tests.Runs is
       end if;
    end Enter;
 
+   ----------------
+   -- Write_File --
+   ----------------
+
+   procedure Write_File (Path, Content : String) is
+      use Ada.Streams.Stream_IO;
+      File : File_Type;
+   begin
+      Create (File, Out_File, Path);
+      String'Write (Stream (File), Content);
+      Close (File);
+   end Write_File;
+
    --------------
    -- Add_File --
    --------------
@@ -64,16 +77,12 @@ package body Defol_Tests.Runs is
                        Path    : String;
                        Content : String)
    is
-      use Ada.Streams.Stream_IO;
-      File : File_Type;
    begin
       This.Enter;
       if (for some Char of Path => Char = '/') then
          Dirs.Create_Path (Dirs.Containing_Directory (Path));
       end if;
-      Create (File, Out_File, Path);
-      String'Write (Stream (File), Content);
-      Close (File);
+      Write_File (Path, Content);
    end Add_File;
 
    --------------
@@ -97,6 +106,80 @@ package body Defol_Tests.Runs is
    function Native (Path : String) return String
    is (AAA.Strings.Replace (Path, "/", "" & OS.Directory_Separator));
 
+   -----------
+   -- Spawn --
+   -----------
+
+   function Spawn (Program : String;
+                   Args    : OS.Argument_List;
+                   Output  : String := "") return Integer
+   is
+      --  Run a program, with its output going to a file if given, and return
+      --  its exit code.
+
+      Script : constant String := "spawn.cmd";
+      --  GNAT.OS_Lib.Spawn garbles any arguments that aren't ASCII in Windows,
+      --  so there we resort to a script.
+
+      function Is_ASCII (Text : String) return Boolean
+      is (for all Char of Text => Char in ASCII.NUL .. ASCII.DEL);
+
+      -----------
+      -- Quote --
+      -----------
+
+      function Quote (Text : String) return String
+      is (if Is_ASCII (Text) and then not AAA.Strings.Contains (Text, " ")
+          then Text
+          else '"' & Text & '"');
+
+      -------------
+      -- Command --
+      -------------
+
+      function Command (Args : OS.Argument_List) return String
+      is (if Args'Length = 0
+          then ""
+          else " " & Quote (Args (Args'First).all)
+               & Command (Args (Args'First + 1 .. Args'Last)));
+
+      ------------------
+      -- Spawn_Script --
+      ------------------
+
+      function Spawn_Script return Integer is
+         Cmd  : OS.String_Access := OS.Locate_Exec_On_Path ("cmd");
+         Line : OS.Argument_List := (new String'("/c"), new String'(Script));
+         End_Of_Line : constant String := ASCII.CR & ASCII.LF;
+      begin
+         Write_File
+           (Script,
+            "@chcp 65001 >nul" & End_Of_Line
+            & "@" & Quote (Program) & Command (Args) & End_Of_Line);
+         return Code : constant Integer := Spawn (Cmd.all, Line, Output) do
+            Dirs.Delete_File (Script);
+            OS.Free (Cmd);
+            for Arg of Line loop
+               OS.Free (Arg);
+            end loop;
+         end return;
+      end Spawn_Script;
+
+      Success : Boolean;
+      Code    : Integer;
+   begin
+      if On_Windows and then (for some Arg of Args => not Is_ASCII (Arg.all))
+      then
+         return Spawn_Script;
+      elsif Output = "" then
+         return OS.Spawn (Program, Args);
+      else
+         OS.Spawn (Program, Args, Output, Success, Code);
+         Assert (Success, "Could not run " & Program);
+         return Code;
+      end if;
+   end Spawn;
+
    -------------
    -- Execute --
    -------------
@@ -117,7 +200,7 @@ package body Defol_Tests.Runs is
          Args (Last) := new String'(Argument);
       end loop;
 
-      OS.Spawn (Path.all, Args, Success);
+      Success := Spawn (Path.all, Args) = 0;
 
       OS.Free (Path);
       for Arg of Args loop
@@ -293,7 +376,11 @@ package body Defol_Tests.Runs is
    begin
       if OS.Is_Directory (Path) then
          Dirs.Start_Search (Search, Path, "");
-         Dirs.End_Search (Search);
+         return Readable : constant Boolean := Dirs.More_Entries (Search) do
+            --  At least the folder itself should be found. In Windows, there's
+            --  no other error.
+            Dirs.End_Search (Search);
+         end return;
       else
          Ada.Streams.Stream_IO.Open
            (File, Ada.Streams.Stream_IO.In_File, Path);
@@ -323,7 +410,7 @@ package body Defol_Tests.Runs is
       end if;
       if Is_Readable (Path) then
          raise Program_Error with
-           "Still readable (these tests can't run as root): " & Path;
+           "Still readable (is this running as root?): " & Path;
       end if;
    end Make_Unreadable;
 
@@ -364,10 +451,9 @@ package body Defol_Tests.Runs is
    function Run (This      : in out Sandbox;
                  Arguments : String) return Integer
    is
-      Args    : OS.Argument_List_Access :=
-                  OS.Argument_String_To_List (Arguments);
-      Success : Boolean;
-      Code    : Integer;
+      Args : OS.Argument_List_Access :=
+               OS.Argument_String_To_List (Arguments);
+      Code : Integer;
    begin
       This.Enter;
       Assert (Dirs.Exists (Defol_Exe), "Missing: " & Defol_Exe);
@@ -376,8 +462,7 @@ package body Defol_Tests.Runs is
          Dirs.Delete_File (Default_Report);
       end if;
 
-      OS.Spawn (Defol_Exe, Args.all, Output_File, Success, Code);
-      Assert (Success, "Could not run " & Defol_Exe);
+      Code := Spawn (Defol_Exe, Args.all, Output_File);
       OS.Free (Args);
 
       This.Output := To_Unbounded_String (Read (Output_File));
