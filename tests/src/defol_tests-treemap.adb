@@ -25,7 +25,8 @@ procedure Defol_Tests.Treemap is
 
    function Render (Root          : Folder_Ptr;
                     Width, Height : Positive;
-                    Mode          : Modes := Plain) return String
+                    Mode          : Modes := Plain;
+                    Align_To      : Folder_Ptr := null) return String
    is
       --  Also checks that all lines have the exact width
       Map : Canvas (Width, Height, Mode);
@@ -34,7 +35,7 @@ procedure Defol_Tests.Treemap is
       is (Line (Map, Row) & LF
           & (if Row < Height then Lines (Row + 1) else ""));
    begin
-      Draw (Map, Root, 1, 1, Width, Height);
+      Draw (Map, Root, 1, 1, Width, Height, Align_To);
 
       for Row in 1 .. Height loop
          declare
@@ -190,6 +191,123 @@ procedure Defol_Tests.Treemap is
                     "+----------+" & LF);
    end Links;
 
+   ---------------
+   -- Alignment --
+   ---------------
+
+   procedure Alignment is
+
+      function Tree (Y2019, Y2020, Y2021, Music, Docs, Old : Bytes)
+                     return Folder_Ptr
+      is
+         --  Folders without data don't get a box
+         Root : constant Folder_Ptr := New_Folder ("root");
+
+         procedure Add (Name : String; Size : Bytes) is
+         begin
+            Add_File (New_Folder (Name, Root), Size, Unmatched);
+         end Add;
+      begin
+         Add ("2019", Y2019);
+         Add ("2020", Y2020);
+         Add ("2021", Y2021);
+         Add ("music", Music);
+         Add ("docs", Docs);
+         Add ("old", Old);
+         return Root;
+      end Tree;
+
+      Left : constant Folder_Ptr := Tree (90, 60, 40, 25, 10, 0);
+   begin
+      Assert_Equal
+        (Render (Left, 26, 14),
+         "+2019--------------------+" & LF &
+         "|........................|" & LF &
+         "|........................|" & LF &
+         "|........................|" & LF &
+         "|........................|" & LF &
+         "+------------------------+" & LF &
+         "+2020------++2021--------+" & LF &
+         "|..........||............|" & LF &
+         "|..........||............|" & LF &
+         "|..........|+------------+" & LF &
+         "|..........|+music--++do~+" & LF &
+         "|..........||.......||...|" & LF &
+         "|..........||.......||...|" & LF &
+         "+----------++-------++---+" & LF);
+
+      --  Other sizes, a folder less, and one that is new
+      Assert_Equal
+        (Render (Tree (30, 60, 45, 0, 10, 30), 26, 14, Align_To => Left),
+         "+2019--------------------+" & LF &
+         "|........................|" & LF &
+         "+------------------------+" & LF &
+         "+2020--------++2021------+" & LF &
+         "|............||..........|" & LF &
+         "|............||..........|" & LF &
+         "|............||..........|" & LF &
+         "|............|+----------+" & LF &
+         "|............|+docs------+" & LF &
+         "|............||..........|" & LF &
+         "+------------++----------+" & LF &
+         "+old---------------------+" & LF &
+         "|........................|" & LF &
+         "+------------------------+" & LF);
+
+      --  2021 is below 2020 in the left, but in the right it would be too flat
+      declare
+         Model : constant Folder_Ptr := Tree (50, 26, 24, 0, 0, 0);
+         Other : constant Folder_Ptr := Tree (5, 80, 15, 0, 0, 0);
+         Above : constant String := Render (Model, 50, 14) (1 .. 50);
+         Same  : constant String :=
+                   Render (Other, 50, 14, Align_To => Model) (1 .. 50);
+      begin
+         Assert (Contains (Above, "+2020") and then
+                 not Contains (Above, "+2021"));
+         Assert (Contains (Same, "+2020") and then
+                 Contains (Same, "+2021"));
+      end;
+   end Alignment;
+
+   ----------------------
+   -- Nested_Alignment --
+   ----------------------
+
+   procedure Nested_Alignment is
+      --  Also with folders that share a box in one of the sides only
+
+      function Tree (One, Two, Extra : Bytes) return Folder_Ptr is
+         Root  : constant Folder_Ptr := New_Folder ("root");
+         Outer : constant Folder_Ptr := New_Folder ("outer", Root);
+         Inner : constant Folder_Ptr := New_Folder ("inner", Outer);
+      begin
+         Add_File (New_Folder ("one", Inner), One, Unmatched);
+         Add_File (New_Folder ("two", Inner), Two, Unmatched);
+         Add_File (Outer, Extra, Unmatched);
+         return Root;
+      end Tree;
+
+      function Is_First (Text, Left, Right : String) return Boolean
+      is (Ada.Strings.Fixed.Index (Text, Left)
+          < Ada.Strings.Fixed.Index (Text, Right));
+
+      Small : constant Folder_Ptr := Tree (10, 20, 0);
+   begin
+      Assert (Is_First (Render (Small, 60, 16), "+two", "+one"));
+
+      for Extra in Bytes range 0 .. 1 loop
+         declare
+            Large : constant Folder_Ptr := Tree (20, 10, Extra * 5);
+         begin
+            Assert (Is_First (Render (Large, 60, 16), "+one", "+two"));
+            Assert (Is_First (Render (Large, 60, 16, Align_To => Small),
+                              "+two", "+one"));
+            Assert (Is_First (Render (Small, 60, 16, Align_To => Large),
+                              "+one", "+two"));
+         end;
+      end loop;
+   end Nested_Alignment;
+
    -----------
    -- Names --
    -----------
@@ -235,7 +353,8 @@ procedure Defol_Tests.Treemap is
    begin
       for Count in 1 .. 40 loop
          declare
-            Root : constant Folder_Ptr := New_Folder ("root");
+            Root  : constant Folder_Ptr := New_Folder ("root");
+            Other : constant Folder_Ptr := New_Folder ("other");
          begin
             for I in 1 .. Count loop
                declare
@@ -244,6 +363,13 @@ procedure Defol_Tests.Treemap is
                begin
                   Add_File (Child, Bytes (I) ** 3, Statuses'Val (I mod 3));
                   Add_File (New_Folder ("sub", Child), 7, Doomed);
+
+                  if I mod 3 /= 0 then
+                     Add_File (New_Folder ("child" & I'Image, Other),
+                               Bytes (Count - I) ** 2, Doomed);
+                  end if;
+                  Add_File (New_Folder ("other" & I'Image, Other),
+                            Bytes (I), Unmatched);
                end;
             end loop;
 
@@ -255,6 +381,17 @@ procedure Defol_Tests.Treemap is
                   begin
                      Assert (Count < 40 or else Step > 1
                              or else Contains (Text, "++"));
+
+                     --  Same contents must be drawn in the same way
+                     Assert_Equal
+                       (Render (Root, Step * 8 - 3, Height,
+                                Align_To => Root),
+                        Text);
+
+                     --  Just check that it's always possible
+                     Assert (Render (Other, Step * 8 - 3, Height,
+                                     Align_To => Root)'Length
+                             = Text'Length);
                   end;
                end loop;
             end loop;
@@ -267,6 +404,8 @@ begin
    Nesting;
    Small_Data;
    Links;
+   Alignment;
+   Nested_Alignment;
    Names;
    Many_Boxes;
 

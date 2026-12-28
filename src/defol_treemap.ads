@@ -87,17 +87,20 @@ package Defol_Treemap is
    type Canvas (Width, Height : Positive;
                 Mode          : Modes) is limited private;
 
-   procedure Draw (This   : in out Canvas;
-                   Root   : Folder_Ptr;
-                   X, Y   : Positive;
-                   Width  : Positive;
-                   Height : Positive)
+   procedure Draw (This     : in out Canvas;
+                   Root     : Folder_Ptr;
+                   X, Y     : Positive;
+                   Width    : Positive;
+                   Height   : Positive;
+                   Align_To : Folder_Ptr := null)
      with Pre => Width >= Min_Width
      and then Height >= Min_Height
      and then X + Width - 1 <= This.Width
      and then Y + Height - 1 <= This.Height;
    --  Draw the contents of Root in the given area. The root itself doesn't
-   --  get a box.
+   --  get a box. When Align_To is given, folders that are also in it get the
+   --  same relative place they have when Align_To is drawn with this size, and
+   --  the rest go last. Areas still depend only on the size of each folder.
 
    function Line (This : Canvas; Row : Positive) return String
      with Pre => Row <= This.Height;

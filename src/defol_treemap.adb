@@ -1,5 +1,6 @@
 with AAA.Strings;
 
+with Ada.Containers.Ordered_Sets;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 
 with AnsiAda;
@@ -28,7 +29,10 @@ package body Defol_Treemap is
    type Box is record
       Label      : Unbounded_String;
       Style      : Styles     := Name_Unmatched;
+      Child      : Folder_Ptr := null;
       Folder     : Folder_Ptr := null;
+      --  The same one, unless several nested folders share the box. Child is
+      --  the outermost and Folder the innermost.
       Files_Only : Boolean    := False;
       --  Leave out the subfolders of Folder
       Size       : Bytes      := 0;
@@ -40,6 +44,35 @@ package body Defol_Treemap is
 
    package Box_Vectors is new Ada.Containers.Vectors (Positive, Box);
    package Box_Sorting is new Box_Vectors.Generic_Sorting (Larger);
+
+   function Same_Place (L, R : Box) return Boolean
+   is (L.Files_Only = R.Files_Only
+       and then (L.Files_Only or else L.Child.Name = R.Child.Name));
+   --  For boxes in different trees, given that their parents are the same
+
+   function Precedes (L, R : Box) return Boolean
+   is (if L.Files_Only or else R.Files_Only
+       then L.Files_Only and then not R.Files_Only
+       else L.Child.Name < R.Child.Name);
+
+   package Box_Sets is new Ada.Containers.Ordered_Sets
+     (Box, Precedes, Same_Place);
+
+   type Box_Groups is array (1 .. 2) of Box_Vectors.Vector;
+
+   type Directions is (Side_By_Side, Stacked);
+
+   Max_Aspect : constant := 5;
+   --  Boxes longer than this are avoided when there's an alternative
+
+   type Layout is record
+      Boxes : Box_Vectors.Vector;
+      Where : Area;
+   end record;
+
+   type Layout_Pair is array (1 .. 2) of Layout;
+
+   No_Layout : constant Layout := (Box_Vectors.Empty_Vector, (1, 1, 1, 1));
 
    Fill_Style : constant array (Statuses) of Styles :=
                   (Unmatched => Fill_Unmatched,
@@ -332,6 +365,7 @@ package body Defol_Treemap is
          Result : Box :=
                     (Label  => To_Unbounded_String (Child.Name),
                      Style  => Style_Of (Child),
+                     Child  => Child,
                      Folder => Child,
                      Size   => Size (Child),
                      others => <>);
@@ -375,6 +409,7 @@ package body Defol_Treemap is
          if Files_Size > 0 then
             Result.Append
               (Box'(Label      => To_Unbounded_String ("(files)"),
+                    Child      => This,
                     Folder     => This,
                     Files_Only => True,
                     Size       => Files_Size,
@@ -623,18 +658,300 @@ package body Defol_Treemap is
       Draw_Label (This, Label, Style, Where.X + 1, Where.Y, Where.Width - 2);
    end Draw_Frame;
 
+   ---------------
+   -- Can_Split --
+   ---------------
+
+   function Can_Split (Where : Area; Direction : Directions) return Boolean
+   is (case Direction is
+          when Side_By_Side => Where.Width >= 2 * Min_Width,
+          when Stacked      => Where.Height >= 2 * Min_Height);
+
+   function Can_Split (Where : Area) return Boolean
+   is (for some Direction in Directions => Can_Split (Where, Direction));
+
+   ---------------
+   -- Direction --
+   ---------------
+
+   function Direction (Where : Area) return Directions
+   is (if Can_Split (Where, Side_By_Side)
+         and then (Where.Width >= 2 * Where.Height
+                   or else not Can_Split (Where, Stacked))
+       then Side_By_Side
+       else Stacked);
+   --  The best one to split the area. Characters are about twice as tall as
+   --  they are wide.
+
+   ----------
+   -- Size --
+   ----------
+
+   function Size (Boxes : Box_Vectors.Vector) return Bytes is
+   begin
+      return Result : Bytes := 0 do
+         for Box of Boxes loop
+            Result := Result + Box.Size;
+         end loop;
+      end return;
+   end Size;
+
+   --------------
+   -- Balanced --
+   --------------
+
+   function Balanced (Boxes : Box_Vectors.Vector) return Box_Groups
+     with Pre => Boxes.Last_Index > 1;
+   --  Split in two groups as similar as possible, without changing the order
+
+   function Balanced (Boxes : Box_Vectors.Vector) return Box_Groups is
+      Half  : constant Long_Float := Long_Float (Size (Boxes)) / 2.0;
+      First : Long_Float := Long_Float (Boxes.First_Element.Size);
+      Last  : Positive   := 1;
+      --  Size of the first group, and last box in it
+   begin
+      while Last < Boxes.Last_Index - 1 loop
+         declare
+            Next : constant Long_Float :=
+                     First + Long_Float (Boxes (Last + 1).Size);
+         begin
+            exit when abs (Next - Half) >= abs (First - Half);
+            First := Next;
+            Last  := Last + 1;
+         end;
+      end loop;
+
+      return Result : Box_Groups do
+         for I in Boxes.First_Index .. Boxes.Last_Index loop
+            Result (if I <= Last then 1 else 2).Append (Boxes (I));
+         end loop;
+      end return;
+   end Balanced;
+
+   -------------
+   -- Portion --
+   -------------
+
+   function Portion (Length : Positive; Groups : Box_Groups) return Natural
+   is (Natural (Long_Float (Length) * Long_Float (Size (Groups (1)))
+                / Long_Float (Size (Groups (1)) + Size (Groups (2)))));
+   --  For the first group, even if it is too small to be drawn
+
+   -----------
+   -- Split --
+   -----------
+
+   function Split (Where     : Area;
+                   Direction : Directions;
+                   Groups    : Box_Groups) return Layout_Pair
+     with Pre => Can_Split (Where, Direction);
+
+   function Split (Where     : Area;
+                   Direction : Directions;
+                   Groups    : Box_Groups) return Layout_Pair
+   is
+      function Cut (Length, Min : Positive) return Positive
+      is (Integer'Max
+          (Min, Integer'Min (Length - Min, Portion (Length, Groups))));
+
+      First, Second : Area := Where;
+   begin
+      case Direction is
+         when Side_By_Side =>
+            First.Width   := Cut (Where.Width, Min_Width);
+            Second.X      := Where.X + First.Width;
+            Second.Width  := Where.Width - First.Width;
+         when Stacked =>
+            First.Height  := Cut (Where.Height, Min_Height);
+            Second.Y      := Where.Y + First.Height;
+            Second.Height := Where.Height - First.Height;
+      end case;
+
+      return ((Groups (1), First), (Groups (2), Second));
+   end Split;
+
+   -----------
+   -- Split --
+   -----------
+
+   function Split (This : Layout) return Layout_Pair
+   is (Split (This.Where, Direction (This.Where), Balanced (This.Boxes)));
+   --  How it is done when there is nothing to align to
+
+   ----------
+   -- Fits --
+   ----------
+
+   function Fits (Where     : Area;
+                  Direction : Directions;
+                  Groups    : Box_Groups) return Boolean
+   is
+      --  Say if boxes would have a reasonable shape, and an area according to
+      --  their size. Enlarging them by one character is acceptable, since it's
+      --  better to keep the alignment.
+
+      function Is_Long (This : Layout) return Boolean
+      is (This.Boxes.Last_Index = 1
+          and then Integer'Max (This.Where.Width, 2 * This.Where.Height)
+                 > Max_Aspect
+                   * Integer'Min (This.Where.Width, 2 * This.Where.Height));
+
+      Length : constant Positive :=
+                 (if Direction = Stacked then Where.Height else Where.Width);
+      Min    : constant Positive :=
+                 (if Direction = Stacked then Min_Height else Min_Width);
+   begin
+      return Can_Split (Where, Direction)
+        and then Portion (Length, Groups) in Min - 1 .. Length - Min + 1
+        and then (for all Part of Split (Where, Direction, Groups) =>
+                     not Is_Long (Part));
+   end Fits;
+
+   -------------
+   -- Fitting --
+   -------------
+
+   function Fitting (Where     : Area;
+                     Preferred : Directions;
+                     Groups    : Box_Groups) return Directions
+   is
+      --  Use the other direction only if there is something to gain
+
+      Other : constant Directions :=
+                (if Preferred = Stacked then Side_By_Side else Stacked);
+   begin
+      if Can_Split (Where, Preferred)
+        and then (Fits (Where, Preferred, Groups)
+                  or else not Fits (Where, Other, Groups))
+      then
+         return Preferred;
+      else
+         return Other;
+      end if;
+   end Fitting;
+
+   ------------
+   -- Common --
+   ------------
+
+   function Common (Boxes, Among : Box_Vectors.Vector;
+                    Found        : Boolean := True)
+                    return Box_Vectors.Vector
+   is
+      --  Boxes with (or without, if not Found) a counterpart in Among. The
+      --  order is kept.
+      Set : Box_Sets.Set;
+   begin
+      for Box of Among loop
+         Set.Include (Box);
+      end loop;
+
+      return Result : Box_Vectors.Vector do
+         for Box of Boxes loop
+            if Set.Contains (Box) = Found then
+               Result.Append (Box);
+            end if;
+         end loop;
+      end return;
+   end Common;
+
+   -------------
+   -- Sort_As --
+   -------------
+
+   function Sort_As (Boxes, Model : Box_Vectors.Vector)
+                     return Box_Vectors.Vector
+   is
+      --  Leaves out boxes that aren't in the Model
+      Set : Box_Sets.Set;
+   begin
+      for Box of Boxes loop
+         Set.Include (Box);
+      end loop;
+
+      return Result : Box_Vectors.Vector do
+         for Box of Model loop
+            if Set.Contains (Box) then
+               Result.Append (Set.Element (Set.Find (Box)));
+            end if;
+         end loop;
+      end return;
+   end Sort_As;
+
+   ------------
+   -- Inside --
+   ------------
+
+   function Inside (Where : Area) return Area
+   is (Where.X + 1, Where.Y + 1, Where.Width - 2, Where.Height - 2);
+
+   ------------------
+   -- Inside_Guide --
+   ------------------
+
+   function Inside_Guide (Box : Defol_Treemap.Box; Guide : Layout)
+                          return Layout
+   is
+      --  Layout to follow within the box, which will be empty if the same
+      --  folder isn't in the guide.
+
+      Partner : constant Box_Vectors.Vector :=
+                  Common (Guide.Boxes, Box_Vectors.To_Vector (Box, 1));
+
+      -----------------
+      -- Counterpart --
+      -----------------
+
+      function Counterpart (Folder : Folder_Ptr) return Folder_Ptr is
+         --  Boxes may stand for several nested folders, and not for the same
+         --  ones in both sides.
+         Parent : Folder_Ptr;
+      begin
+         if Folder = Box.Child then
+            return Partner.First_Element.Child;
+         end if;
+
+         Parent := Counterpart (Folder.Parent);
+         if Parent /= null then
+            for Item of Parent.Contents loop
+               if Item.Is_Folder and then Item.Folder.Name = Folder.Name then
+                  return Item.Folder;
+               end if;
+            end loop;
+         end if;
+
+         return null;
+      end Counterpart;
+
+      Folder : Folder_Ptr;
+   begin
+      if Partner.Is_Empty then
+         return No_Layout;
+      elsif Guide.Boxes.Last_Index > 1 and then Can_Split (Guide.Where) then
+         for Part of Split (Guide) loop
+            if not Common (Part.Boxes, Partner).Is_Empty then
+               return Inside_Guide (Box, Part);
+            end if;
+         end loop;
+      end if;
+
+      Folder := Counterpart (Box.Folder);
+      return (if Folder = null
+              then No_Layout
+              else (Boxes_In (Folder), Inside (Guide.Where)));
+   end Inside_Guide;
+
    ----------------
    -- Draw_Boxes --
    ----------------
 
    procedure Draw_Boxes (This  : in out Canvas;
                          Boxes : Box_Vectors.Vector;
-                         Where : Area)
+                         Where : Area;
+                         Guide : Layout := No_Layout)
    is
-      Inside : constant Area := (Where.X + 1,
-                                 Where.Y + 1,
-                                 Where.Width - 2,
-                                 Where.Height - 2);
+      --  Boxes that are also in the Guide are drawn in the same relative
+      --  place, and the rest go last.
 
       --------------
       -- Draw_One --
@@ -658,98 +975,95 @@ package body Defol_Treemap is
            and then (for some Item of Box.Folder.Contents =>
                        Item.Is_Folder and then Size (Item.Folder) > 0)
          then
-            Draw_Boxes (This, Boxes_In (Box.Folder), Inside);
+            Draw_Boxes (This, Boxes_In (Box.Folder), Inside (Where),
+                        Inside_Guide (Box, Guide));
          else
-            Fill (This, Boxes, Inside);
+            Fill (This, Boxes, Inside (Where));
          end if;
       end Draw_One;
 
-      Can_Split_Width  : constant Boolean := Where.Width >= 2 * Min_Width;
-      Can_Split_Height : constant Boolean := Where.Height >= 2 * Min_Height;
+      ----------------
+      -- Draw_Split --
+      ----------------
 
-      -----------
-      -- Split --
-      -----------
-
-      procedure Split is
-         Total  : Long_Float := 0.0;
-         First  : Long_Float := 0.0; --  Size of the first group
-         Last   : Positive   := 1;   --  Last box in the first group
-
-         -------------
-         -- Portion --
-         -------------
-
-         function Portion (Length, Min : Positive) return Positive
-         is (Integer'Max
-             (Min,
-              Integer'Min (Length - Min,
-                           Integer (Long_Float (Length) * First / Total))));
-
-         Former, Latter : Box_Vectors.Vector;
-         Cut            : Positive;
+      procedure Draw_Split (Direction : Directions;
+                            Groups    : Box_Groups;
+                            Guide_1   : Layout;
+                            Guide_2   : Layout)
+      is
+         Parts : constant Layout_Pair := Split (Where, Direction, Groups);
       begin
-         for Box of Boxes loop
-            Total := Total + Long_Float (Box.Size);
-         end loop;
+         Draw_Boxes (This, Parts (1).Boxes, Parts (1).Where, Guide_1);
+         Draw_Boxes (This, Parts (2).Boxes, Parts (2).Where, Guide_2);
+      end Draw_Split;
 
-         --  Find the most balanced groups
+      ------------------
+      -- Draw_Aligned --
+      ------------------
 
-         First := Long_Float (Boxes.First_Element.Size);
-         while Last < Boxes.Last_Index - 1 loop
-            declare
-               Next : constant Long_Float :=
-                        First + Long_Float (Boxes (Last + 1).Size);
-            begin
-               exit when abs (Next - Total / 2.0) >= abs (First - Total / 2.0);
-               First := Next;
-               Last  := Last + 1;
-            end;
-         end loop;
-
-         for I in Boxes.First_Index .. Boxes.Last_Index loop
-            if I <= Last then
-               Former.Append (Boxes (I));
-            else
-               Latter.Append (Boxes (I));
-            end if;
-         end loop;
-
-         --  Characters are about twice as tall as they are wide
-
-         if Can_Split_Width
-           and then (Where.Width >= 2 * Where.Height
-                     or else not Can_Split_Height)
-         then
-            Cut := Portion (Where.Width, Min_Width);
-            Draw_Boxes (This, Former,
-                        (Where.X, Where.Y, Cut, Where.Height));
-            Draw_Boxes (This, Latter,
-                        (Where.X + Cut, Where.Y,
-                         Where.Width - Cut, Where.Height));
-         else
-            Cut := Portion (Where.Height, Min_Height);
-            Draw_Boxes (This, Former,
-                        (Where.X, Where.Y, Where.Width, Cut));
-            Draw_Boxes (This, Latter,
-                        (Where.X, Where.Y + Cut,
-                         Where.Width, Where.Height - Cut));
+      procedure Draw_Aligned (Boxes : Box_Vectors.Vector) is
+         --  All boxes are in the Guide, and in the same order
+         Parts  : Layout_Pair;
+         Groups : Box_Groups;
+         Model  : constant Directions := Direction (Guide.Where);
+      begin
+         if not Can_Split (Guide.Where) then
+            --  They aren't shown separately there, so only the order matters
+            Groups := Balanced (Boxes);
+            Draw_Split (Fitting (Where, Direction (Where), Groups), Groups,
+                        Guide, Guide);
+            return;
          end if;
-      end Split;
 
+         Parts  := Split (Guide);
+         Groups := (Common (Boxes, Parts (1).Boxes),
+                    Common (Boxes, Parts (2).Boxes));
+
+         if Groups (1).Is_Empty then
+            Draw_Boxes (This, Boxes, Where, Parts (2));
+         elsif Groups (2).Is_Empty then
+            Draw_Boxes (This, Boxes, Where, Parts (1));
+         else
+            --  Don't try to improve on what is already bad in the Guide, or
+            --  the same contents could be drawn differently.
+            Draw_Split
+              ((if Can_Split (Where, Model)
+                  and then not Fits (Guide.Where, Model,
+                                     (Parts (1).Boxes, Parts (2).Boxes))
+                then Model
+                else Fitting (Where, Model, Groups)),
+               Groups, Parts (1), Parts (2));
+         end if;
+      end Draw_Aligned;
+
+      Aligned, Unaligned : Box_Vectors.Vector;
    begin
       if Boxes.Is_Empty then
          return;
       elsif Boxes.Last_Index = 1 then
          Draw_One (Boxes.First_Element);
-      elsif Can_Split_Width or else Can_Split_Height then
-         Split;
-      else
+      elsif not Can_Split (Where) then
          Draw_Frame (This,
                      "+" & AAA.Strings.Trim (Boxes.Last_Index'Image),
                      Name_Unmatched,
                      Where);
-         Fill (This, Boxes, Inside);
+         Fill (This, Boxes, Inside (Where));
+      else
+         Aligned   := Sort_As (Boxes, Model => Guide.Boxes);
+         Unaligned := Common (Boxes, Guide.Boxes, Found => False);
+
+         if Aligned.Is_Empty then
+            for Part of Split ((Boxes, Where)) loop
+               Draw_Boxes (This, Part.Boxes, Part.Where);
+            end loop;
+         elsif Unaligned.Is_Empty then
+            Draw_Aligned (Aligned);
+         else
+            Draw_Split (Fitting (Where, Direction (Where),
+                                 (Aligned, Unaligned)),
+                        (Aligned, Unaligned),
+                        Guide, No_Layout);
+         end if;
       end if;
    end Draw_Boxes;
 
@@ -757,18 +1071,22 @@ package body Defol_Treemap is
    -- Draw --
    ----------
 
-   procedure Draw (This   : in out Canvas;
-                   Root   : Folder_Ptr;
-                   X, Y   : Positive;
-                   Width  : Positive;
-                   Height : Positive)
+   procedure Draw (This     : in out Canvas;
+                   Root     : Folder_Ptr;
+                   X, Y     : Positive;
+                   Width    : Positive;
+                   Height   : Positive;
+                   Align_To : Folder_Ptr := null)
    is
+      Where : constant Area := (X, Y, Width, Height);
    begin
-      Draw_Boxes (This, Boxes_In (Root), (X, Y, Width, Height));
+      Draw_Boxes (This, Boxes_In (Root), Where,
+                  Guide => (if Align_To = null
+                            then No_Layout
+                            else (Boxes_In (Align_To), Where)));
 
       if Size (Root) = 0 then
-         Draw_Frame (This, "(no data)", Name_Unmatched,
-                     (X, Y, Width, Height));
+         Draw_Frame (This, "(no data)", Name_Unmatched, Where);
       end if;
    end Draw;
 

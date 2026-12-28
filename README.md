@@ -209,6 +209,9 @@ Map of /home/user/photos
 - With two folders, each one takes half of the map, at its own scale. As
   usual, the first one is kept and deletions would happen in the second one.
   Use `-p`/`--target-primary` to reverse this.
+- Folders with the same relative path have the same relative place in both
+  halves, to ease comparing them. Folders found only in the second one go last,
+  at the right or the bottom.
 
 The legend shows the size and number of files in each state, for each folder.
 Skipped files are those that were not compared, as described in the previous

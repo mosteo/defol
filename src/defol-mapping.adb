@@ -177,7 +177,8 @@ package body Defol.Mapping is
          Print_Heading
            ("Right, " & (if Target_Primary then Keep else Target),
             Other_Root, Last);
-         Draw (Map, Last, Width - Half + 1, 1, Half, Height);
+         Draw (Map, Last, Width - Half + 1, 1, Half, Height,
+               Align_To => First);
       end if;
 
       Draw (Map, First, 1, 1, Half, Height);
