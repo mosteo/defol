@@ -4,8 +4,6 @@ with AAA.Strings; use AAA.Strings;
 
 with Defol_Tests.Runs;
 
-with Den.FS;
-
 procedure Defol_Tests.Summary is
 
    Box : Runs.Sandbox;
@@ -129,12 +127,10 @@ begin
 
    --  Links are skipped too
 
-   if Den.Dir_Separator = '/' then
-      Den.FS.Link (From => "target/full/link", Target => "two");
-      Box.Run ("--summary --list-unmatched keep target");
-      Assert (Box.Printed ("7 B 2 7 B 1 0 B 0 0 B 1 99% full"));
-      Assert (Box.Reported ("target/full/link", Skipped) = 1);
-   end if;
+   Box.Add_Soft_Link ("target/full/link", "two");
+   Box.Run ("--summary --list-unmatched keep target");
+   Assert (Box.Printed ("7 B 2 7 B 1 0 B 0 0 B 1 99% full"));
+   Assert (Box.Reported ("target/full/link", Skipped) = 1);
 
    --  Invalid uses
 

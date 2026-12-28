@@ -21,9 +21,7 @@ procedure Defol_Tests.Hard_Links is
    begin
       Box.Add_File ("keep/file", Data);
       Box.Add_File ("target/copy", Data);
-      if not Box.Add_Hard_Link ("target/link", "keep/file") then
-         return; --  Unsupported
-      end if;
+      Box.Add_Hard_Link ("target/link", "keep/file");
 
       Box.Run ("--summary --map keep target");
       Assert (Box.Reported = 3);
@@ -68,16 +66,13 @@ procedure Defol_Tests.Hard_Links is
 
    procedure Deleted_Links is
       --  Files with all links in the target
-      Box     : Runs.Sandbox;
-      Success : Boolean;
+      Box : Runs.Sandbox;
    begin
       Box.Add_File ("keep/a/x", Data);
       Box.Add_File ("keep/b/x", Data);
       Box.Add_File ("target/a/x", Data);
       Box.Add_File ("target/b/other", "not a duplicate");
-      if not Box.Add_Hard_Link ("target/b/x", "target/a/x") then
-         return; --  Unsupported
-      end if;
+      Box.Add_Hard_Link ("target/b/x", "target/a/x");
 
       Box.Run ("--summary keep target");
       Assert (Box.Reported (Word => Linked) = 1);
@@ -95,8 +90,7 @@ procedure Defol_Tests.Hard_Links is
       --  Once there's another link elsewhere, nothing is freed
 
       Box.Add_File ("outside/file", "");
-      Success := Box.Add_Hard_Link ("outside/link", "target/a/x");
-      Assert (Success);
+      Box.Add_Hard_Link ("outside/link", "target/a/x");
       Box.Run ("--summary keep target");
       Assert (Box.Reported (Word => Linked) = 2);
       Assert (Contains (Box.Output, "freed 0" & ASCII.LF));

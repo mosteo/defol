@@ -211,16 +211,14 @@ procedure Defol_Tests.Older is
    begin
       Add (Box, "keep/a", 2010);
       Add (Box, "target/a", 2009);
-      if not Box.Add_Hard_Link ("target/b", "target/a") then
-         return; --  Unsupported
-      end if;
+      Box.Add_Hard_Link ("target/b", "target/a");
       Expect (Box, 2, "keep target");
       Assert (Box.Reported (Word => "LINKED_IN_ANOTHER_TREE dele") = 1);
       Assert (Box.Reported (Word => Mark) = 2);
 
       --  A link that remains has the same date
 
-      Assert (Box.Add_Hard_Link ("keep/b", "target/a"));
+      Box.Add_Hard_Link ("keep/b", "target/a");
       Expect (Box, 0, "keep target");
    end Links;
 

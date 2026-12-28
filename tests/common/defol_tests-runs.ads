@@ -3,6 +3,8 @@ with AAA.Strings;
 private with Ada.Finalization;
 private with Ada.Strings.Unbounded;
 
+private with GNAT.OS_Lib;
+
 package Defol_Tests.Runs is
 
    --  Run the actual defol executable on temporary files. Linking the Defol
@@ -25,26 +27,33 @@ package Defol_Tests.Runs is
    --  Set the modification time of an existing file to the given second of
    --  that year (below 60).
 
-   function Add_Pipe (This : in out Sandbox;
-                      Path : String) return Boolean;
-   --  Create a named pipe in an existing folder. Returns False if they aren't
-   --  supported.
+   --  The following ones work in all systems, or else raise Program_Error, so
+   --  that nothing is left untested inadvertently.
 
-   function Add_Hard_Link (This     : in out Sandbox;
-                           Path     : String;
-                           Existing : String) return Boolean;
-   --  Path will be a hard link to the Existing file. Returns False if not
-   --  supported.
+   procedure Add_Hard_Link (This     : in out Sandbox;
+                            Path     : String;
+                            Existing : String);
+   --  Path will be a hard link to the Existing file
 
-   function Add_Soft_Link (This   : in out Sandbox;
-                           Path   : String;
-                           Target : String) return Boolean;
-   --  Same for a symbolic link. The target may not exist.
+   procedure Add_Soft_Link (This   : in out Sandbox;
+                            Path   : String;
+                            Target : String);
+   --  Same for a symbolic link. The target is relative to the folder of the
+   --  link, and may not exist. Windows requires developer mode or running as
+   --  administrator.
 
-   function Make_Unreadable (This : in out Sandbox;
-                             Path : String) return Boolean;
-   --  Remove all permissions of an existing folder. Returns False if it has no
-   --  effect, as when running with administrator rights.
+   procedure Make_Unreadable (This : in out Sandbox;
+                              Path : String);
+   --  Prevent reading an existing file or folder. It can't work when running
+   --  as root.
+
+   Has_Pipes : constant Boolean;
+   --  Windows doesn't have anything like them in folders
+
+   procedure Add_Pipe (This : in out Sandbox;
+                       Path : String)
+     with Pre => Has_Pipes;
+   --  Create a named pipe in an existing folder
 
    function Exists (This : in out Sandbox; Path : String) return Boolean;
 
@@ -82,11 +91,15 @@ private
 
    use Ada.Strings.Unbounded;
 
+   On_Windows : constant Boolean := GNAT.OS_Lib.Directory_Separator = '\';
+
+   Has_Pipes : constant Boolean := not On_Windows;
+
    type Sandbox is new Ada.Finalization.Limited_Controlled with record
       Path    : Unbounded_String; --  Absolute
       Output  : Unbounded_String;
       Special : AAA.Strings.Vector; --  Pipes and symbolic links
-      Locked  : AAA.Strings.Vector; --  Unreadable folders
+      Locked  : AAA.Strings.Vector; --  Unreadable files and folders
    end record;
 
    overriding procedure Finalize (This : in out Sandbox);

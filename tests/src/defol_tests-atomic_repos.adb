@@ -160,11 +160,10 @@ procedure Defol_Tests.Atomic_Repos is
 
       --  Links between files to be kept
 
-      if Box.Add_Hard_Link ("copy/link", "copy/sub/y") then
-         Box.Run ("--atomic-repos --summary keep copy");
-         Assert (Box.Reported (Word => "dele") = 0);
-         Assert (Contains (Box.Output, "freed 0" & ASCII.LF));
-      end if;
+      Box.Add_Hard_Link ("copy/link", "copy/sub/y");
+      Box.Run ("--atomic-repos --summary keep copy");
+      Assert (Box.Reported (Word => "dele") = 0);
+      Assert (Contains (Box.Output, "freed 0" & ASCII.LF));
    end Root_Repos;
 
    -----------------
@@ -203,7 +202,8 @@ procedure Defol_Tests.Atomic_Repos is
 
       --  Special files never match
 
-      if Box.Add_Pipe ("root/b/pipe") then
+      if Runs.Has_Pipes then
+         Box.Add_Pipe ("root/b/pipe");
          Box.Run ("--atomic-repos root");
          Assert (Box.Reported ("root/b/y", "keep") = 1);
          Assert (Contains (Box.Output, "b (1 of 3 files would remain)"));
@@ -257,18 +257,16 @@ procedure Defol_Tests.Atomic_Repos is
       Assert_Kept ("worktree");
 
       Copies ("linked");
-      if Box.Add_Soft_Link ("copy/linked/.git", "elsewhere") then
-         Assert_Kept ("linked");
-      end if;
+      Box.Add_Soft_Link ("copy/linked/.git", "elsewhere");
+      Assert_Kept ("linked");
 
       Copies ("with_link");
       Box.Add_File ("keep/with_link/.hg/x", "hg");
       Box.Add_File ("copy/with_link/.hg/x", "hg");
       Box.Run ("--atomic-repos keep copy");
       Assert (Box.Reported ("copy/with_link/file", "dele") = 1);
-      if Box.Add_Soft_Link ("copy/with_link/link", "file") then
-         Assert_Kept ("with_link");
-      end if;
+      Box.Add_Soft_Link ("copy/with_link/link", "file");
+      Assert_Kept ("with_link");
 
       Copies ("locked");
       Box.Add_File ("keep/locked/.svn/x", "svn");
@@ -276,9 +274,8 @@ procedure Defol_Tests.Atomic_Repos is
       Box.Add_File ("copy/locked/folder/file", "locked");
       Box.Run ("--atomic-repos keep copy");
       Assert (Box.Reported ("copy/locked/file", "dele") = 1);
-      if Box.Make_Unreadable ("copy/locked/folder") then
-         Assert_Kept ("locked");
-      end if;
+      Box.Make_Unreadable ("copy/locked/folder");
+      Assert_Kept ("locked");
 
       --  When targeting the primary tree
 

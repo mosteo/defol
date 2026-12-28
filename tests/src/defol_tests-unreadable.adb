@@ -41,11 +41,8 @@ procedure Defol_Tests.Unreadable is
    begin
       Box.Add_File ("one/a", Size * 'A');
       Box.Add_File ("two/c", Size * 'C');
-      if not Box.Make_Unreadable ("one/a")
-        or else not Box.Make_Unreadable ("two/c")
-      then
-         return; --  Unsupported
-      end if;
+      Box.Make_Unreadable ("one/a");
+      Box.Make_Unreadable ("two/c");
 
       --  Alone against each other. The rest have another size.
 

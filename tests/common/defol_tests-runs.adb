@@ -1,16 +1,28 @@
 with Ada.Command_Line;
 with Ada.Directories;
+with Ada.IO_Exceptions;
 with Ada.Streams.Stream_IO;
 
 with GNAT.IO;
-with GNAT.OS_Lib;
 
 package body Defol_Tests.Runs is
 
    package Dirs renames Ada.Directories;
    package OS renames GNAT.OS_Lib;
 
+   use type AAA.Strings.Vector;
+
+   function To_Vector (Text : String) return AAA.Strings.Vector
+   renames AAA.Strings.To_Vector;
+
    Output_File : constant String := "output.txt";
+
+   --  For commands in Windows
+
+   Everyone : constant String := "*S-1-1-0";
+   --  Its name depends on the language
+
+   Mklink : constant AAA.Strings.Vector := To_Vector ("/c") & "mklink";
 
    Bin_Dir : constant String :=
      Dirs.Containing_Directory
@@ -22,7 +34,7 @@ package body Defol_Tests.Runs is
        (Dirs.Compose
           (Dirs.Containing_Directory (Dirs.Containing_Directory (Bin_Dir)),
            "bin"),
-        "defol" & (if OS.Directory_Separator = '\' then ".exe" else ""));
+        "defol" & (if On_Windows then ".exe" else ""));
 
    -----------
    -- Enter --
@@ -78,46 +90,98 @@ package body Defol_Tests.Runs is
         (Path, OS.GM_Time_Of (Year, 1, 1, 0, 0, Second));
    end Set_Date;
 
-   ----------
-   -- Unix --
-   ----------
+   ------------
+   -- Native --
+   ------------
 
-   function Unix (Command : String; Arguments : String) return Boolean is
-      --  Run a command that is available only in Unix-like systems
-      Program : OS.String_Access := OS.Locate_Exec_On_Path (Command);
-      Args    : OS.Argument_List_Access :=
-                  OS.Argument_String_To_List (Arguments);
-      Success : Boolean := False;
+   function Native (Path : String) return String
+   is (AAA.Strings.Replace (Path, "/", "" & OS.Directory_Separator));
+
+   -------------
+   -- Execute --
+   -------------
+
+   function Execute (Program   : String;
+                     Arguments : AAA.Strings.Vector) return Boolean
+   is
+      --  Run a system command and say if it succeeded
+      Path    : OS.String_Access := OS.Locate_Exec_On_Path (Program);
+      Args    : OS.Argument_List (1 .. Natural (Arguments.Length));
+      Last    : Natural := 0;
+      Success : Boolean;
    begin
-      if OS.Directory_Separator = '/' and then OS."/=" (Program, null) then
-         OS.Spawn (Program.all, Args.all, Success);
-      end if;
-      OS.Free (Program);
-      OS.Free (Args);
+      Assert (OS."/=" (Path, null), "Missing program: " & Program);
+
+      for Argument of Arguments loop
+         Last := Last + 1;
+         Args (Last) := new String'(Argument);
+      end loop;
+
+      OS.Spawn (Path.all, Args, Success);
+
+      OS.Free (Path);
+      for Arg of Args loop
+         OS.Free (Arg);
+      end loop;
+
       return Success;
-   end Unix;
+   end Execute;
+
+   -------------
+   -- Execute --
+   -------------
+
+   procedure Execute (Program   : String;
+                      Arguments : AAA.Strings.Vector) is
+   begin
+      if not Execute (Program, Arguments) then
+         raise Program_Error with
+           "Failed: " & Program & " " & Arguments.Flatten;
+      end if;
+   end Execute;
 
    --------------
    -- Finalize --
    --------------
 
    overriding procedure Finalize (This : in out Sandbox) is
+
+      ------------
+      -- Unlock --
+      ------------
+
+      procedure Unlock (Path : String) is
+         Unused : constant Boolean :=
+                    (if On_Windows
+                     then Execute ("icacls", To_Vector (Native (Path))
+                                   & "/remove:d" & Everyone)
+                     else Execute ("chmod", To_Vector ("700") & Path));
+      begin
+         null;
+      end Unlock;
+
+      -----------------
+      -- Delete_Link --
+      -----------------
+
+      procedure Delete_Link (Path : String) is
+         --  Delete_Tree refuses to delete them, or worse, follows them
+         Success : Boolean;
+      begin
+         OS.Delete_File (Path, Success);
+         if not Success and then OS.Is_Directory (Path) then
+            Dirs.Delete_Directory (Path);
+            --  In Windows, links to folders are deleted like empty folders
+         end if;
+      end Delete_Link;
+
    begin
       if This.Path /= "" then
-         for File of This.Special loop
-            --  Delete_Tree refuses to delete them
-            declare
-               Unused : Boolean;
-            begin
-               OS.Delete_File (File, Unused);
-            end;
+         for Path of This.Locked loop
+            Unlock (Path);
          end loop;
-         for Folder of This.Locked loop
-            declare
-               Unused : constant Boolean := Unix ("chmod", "700 " & Folder);
-            begin
-               null;
-            end;
+         for Path of This.Special loop
+            Delete_Link (Path);
          end loop;
          Dirs.Set_Directory (Bin_Dir);
          Dirs.Delete_Tree (To_String (This.Path));
@@ -129,58 +193,96 @@ package body Defol_Tests.Runs is
    -- Add_Pipe --
    --------------
 
-   function Add_Pipe (This : in out Sandbox;
-                      Path : String) return Boolean is
+   procedure Add_Pipe (This : in out Sandbox;
+                       Path : String) is
    begin
       This.Enter;
       This.Special.Append (Path);
-      return Unix ("mkfifo", Path);
+      Execute ("mkfifo", To_Vector (Path));
    end Add_Pipe;
 
    -------------------
    -- Add_Hard_Link --
    -------------------
 
-   function Add_Hard_Link (This     : in out Sandbox;
-                           Path     : String;
-                           Existing : String) return Boolean is
+   procedure Add_Hard_Link (This     : in out Sandbox;
+                            Path     : String;
+                            Existing : String) is
    begin
       This.Enter;
-      return Unix ("ln", Existing & " " & Path);
+      if On_Windows then
+         Execute ("cmd", Mklink & "/H" & Native (Path) & Native (Existing));
+      else
+         Execute ("ln", To_Vector (Existing) & Path);
+      end if;
    end Add_Hard_Link;
 
    -------------------
    -- Add_Soft_Link --
    -------------------
 
-   function Add_Soft_Link (This   : in out Sandbox;
-                           Path   : String;
-                           Target : String) return Boolean is
+   procedure Add_Soft_Link (This   : in out Sandbox;
+                            Path   : String;
+                            Target : String)
+   is
+      function Is_Folder return Boolean
+      is (OS.Is_Directory
+            (Dirs.Containing_Directory (Path) & "/" & Target));
+      --  Windows has different links for files and folders
    begin
       This.Enter;
       This.Special.Append (Path);
-      return Unix ("ln", "-s " & Target & " " & Path);
+      if On_Windows then
+         Execute ("cmd",
+                  (if Is_Folder then Mklink & "/D" else Mklink)
+                  & Native (Path) & Native (Target));
+      else
+         Execute ("ln", To_Vector ("-s") & Target & Path);
+      end if;
    end Add_Soft_Link;
+
+   -----------------
+   -- Is_Readable --
+   -----------------
+
+   function Is_Readable (Path : String) return Boolean is
+      Search : Dirs.Search_Type;
+      File   : Ada.Streams.Stream_IO.File_Type;
+   begin
+      if OS.Is_Directory (Path) then
+         Dirs.Start_Search (Search, Path, "");
+         Dirs.End_Search (Search);
+      else
+         Ada.Streams.Stream_IO.Open
+           (File, Ada.Streams.Stream_IO.In_File, Path);
+         Ada.Streams.Stream_IO.Close (File);
+      end if;
+      return True;
+   exception
+      when Ada.IO_Exceptions.Use_Error | Ada.IO_Exceptions.Name_Error =>
+         return False;
+   end Is_Readable;
 
    ---------------------
    -- Make_Unreadable --
    ---------------------
 
-   function Make_Unreadable (This : in out Sandbox;
-                             Path : String) return Boolean
-   is
-      Search : Dirs.Search_Type;
+   procedure Make_Unreadable (This : in out Sandbox;
+                              Path : String) is
    begin
       This.Enter;
+      Assert (Is_Readable (Path), "Already unreadable: " & Path);
       This.Locked.Append (Path);
-      if Unix ("chmod", "000 " & Path) then
-         Dirs.Start_Search (Search, Path, "");
-         Dirs.End_Search (Search);
+      if On_Windows then
+         Execute ("icacls", To_Vector (Native (Path))
+                  & "/deny" & (Everyone & ":(RD)"));
+      else
+         Execute ("chmod", To_Vector ("000") & Path);
       end if;
-      return False;
-   exception
-      when Dirs.Use_Error | Dirs.Name_Error =>
-         return True;
+      if Is_Readable (Path) then
+         raise Program_Error with
+           "Still readable (these tests can't run as root): " & Path;
+      end if;
    end Make_Unreadable;
 
    ------------
@@ -314,16 +416,8 @@ package body Defol_Tests.Runs is
                       File   : String := Default_Report) return Natural
    is
       use AAA.Strings;
-
-      Native : String := Path;
    begin
       This.Enter;
-
-      for Char of Native loop
-         if Char = '/' then
-            Char := OS.Directory_Separator;
-         end if;
-      end loop;
 
       return Count : Natural := 0 do
          for Line of This.Report_Lines (File) loop
@@ -338,7 +432,7 @@ package body Defol_Tests.Runs is
                  or else Has_Suffix
                    (Line,
                     " " & To_String (This.Path)
-                    & OS.Directory_Separator & Native))
+                    & Native ("/" & Path)))
             then
                Count := Count + 1;
             end if;
