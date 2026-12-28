@@ -350,6 +350,24 @@ package body Defol_Tests.Runs is
       end case;
    end Add_Folder_Link;
 
+   -----------------------
+   -- Prevent_Deletions --
+   -----------------------
+
+   procedure Prevent_Deletions (This : in out Sandbox;
+                                Path : String) is
+   begin
+      This.Enter;
+      This.Locked.Append (Path);
+      if On_Windows then
+         Execute ("icacls", To_Vector (Native (Path))
+                  & "/deny" & (Everyone & ":(OI)(CI)(NP)(DE,DC)"));
+         --  Applied also to its direct contents
+      else
+         Execute ("chmod", To_Vector ("555") & Path);
+      end if;
+   end Prevent_Deletions;
+
    --------------------
    -- Make_Read_Only --
    --------------------

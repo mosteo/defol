@@ -1,7 +1,6 @@
-with Ada.Directories;
 with Ada.Exceptions;
 
-with Den;
+with Den.FS;
 
 package body Defol.Deleting is
 
@@ -39,27 +38,26 @@ package body Defol.Deleting is
                when Den.File =>
                   if Dewit_Mode then
                      Logger.Debug ("Deleting file: " & Path_Str);
-                     Ada.Directories.Delete_File (Path_Str);
+                     Den.FS.Delete_File (Path_Str);
                   else
                      Logger.Debug ("Mocked file deletion: " & Path_Str);
                   end if;
                when Den.Directory =>
                   if Dewit_Mode then
                      Logger.Debug ("Deleting folder: " & Path_Str);
-                     Ada.Directories.Delete_Tree (Path_Str);
+                     Den.FS.Delete_Tree (Path_Str);
                   else
                      Logger.Debug ("Mocked folder deletion: " & Path_Str);
                   end if;
                when others =>
-                  Pending_Items.Report_Deletion_Error
-                     ("Unexpected kind for deletion: " & Path_Str
-                     & " (kind=" & Kind'Image & ")");
+                  raise Program_Error with "unexpected kind: " & Kind'Image;
             end case;
+
+            Pending_Items.Report_Deletion (Kind);
          exception
             when E : others =>
                Pending_Items.Report_Deletion_Error
-                 ("Failed to delete " & Path_Str & ": " &
-                  Ada.Exceptions.Exception_Message (E));
+                 (Path_Str, Ada.Exceptions.Exception_Message (E));
          end;
       end loop;
 

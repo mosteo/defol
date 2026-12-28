@@ -62,6 +62,11 @@ package Defol_Tests.Runs is
      with Pre => Kind <= Last_Folder_Link;
    --  As Add_Soft_Link, but the target must be an existing folder
 
+   procedure Prevent_Deletions (This : in out Sandbox;
+                                Path : String);
+   --  Of anything directly in an existing folder, but not deeper. It can't
+   --  work when running as root.
+
    procedure Make_Read_Only (This : in out Sandbox;
                              Path : String);
    --  Prevent changes in an existing file
@@ -114,7 +119,7 @@ private
       Path    : Unbounded_String; --  Absolute
       Output  : Unbounded_String;
       Special : AAA.Strings.Vector; --  Pipes and links other than hard
-      Locked  : AAA.Strings.Vector; --  Unreadable or read-only
+      Locked  : AAA.Strings.Vector; --  With modified permissions
    end record;
 
    overriding procedure Finalize (This : in out Sandbox);
