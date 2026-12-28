@@ -62,8 +62,24 @@ generic
    --  When true, reverse targeting: delete files in primary tree,
    --  keep files in other trees. Incompatible with single root mode.
 
+   Atomic_Repos : Boolean := False;
+   --  When true, nothing is deleted in a repository unless all of it would be.
+   --  Reporting and deletions wait until matching is complete.
+
    Max_Jobs : Natural := 0;
    --  Maximum number of matcher tasks (0 = use all CPUs)
+
+   Write_Report : Boolean := True;
+   --  When false, there won't be any report file
+
+   Mark_Older : Boolean := False;
+   --  When true, the report has an extra line for each file to be deleted
+   --  that is older than all copies to be kept.
+
+   Report_Path : String := "";
+   --  Where to write the report, instead of using the default name in the
+   --  current directory. In that case, Open_Report_File must be called before
+   --  adding any root.
 package Defol with Elaborate_Body is
 
    pragma Warnings (Off, Max_Jobs);
@@ -84,7 +100,12 @@ package Defol with Elaborate_Body is
                         Unmatched_In_Primary_Tree,
                         Unmatched_In_Another_Tree,
                         Skipped_In_Primary_Tree,
-                        Skipped_In_Another_Tree);
+                        Skipped_In_Another_Tree,
+                        Older_In_Primary_Tree,
+                        Older_In_Another_Tree);
+
+   subtype Older_Kinds is Match_Kinds
+     range Older_In_Primary_Tree .. Older_In_Another_Tree;
 
    --  Match_Kind applies per file of match, so some of those are exclusive:
    --  there can only be one starter, be it in primary tree or not. This way we
@@ -93,7 +114,8 @@ package Defol with Elaborate_Body is
    --  those whose deletion wouldn't free any space, because of other hard
    --  links to the same data that would remain, no matter where they are.
    --  Unmatched and skipped files are not part of any match, and are reported
-   --  only on demand.
+   --  only on demand. The older kinds are also on demand, and in addition to
+   --  the one that the file already has.
 
    --  If the objective is to delete duplicates, starters should never be
    --  deleted.
@@ -168,6 +190,11 @@ package Defol with Elaborate_Body is
       Id      : Positive;
       Kind    : Den.Kinds;
       Path    : Den.Path (1 .. Len);
+
+      Name_Length : Natural;
+      --  Of the last part of the path. Kept because names are compared for
+      --  every pair of files, and splitting the path is slow.
+
       Size    : Sizes;
       Start   : Lazy_Bytes (Item'Access, Beginning);
       Ending  : Lazy_Bytes (Item'Access, Defol.Ending);
@@ -186,6 +213,13 @@ package Defol with Elaborate_Body is
       --  bind mounts or similar). Deleting a file in them would delete it in
       --  all of those paths, so nothing should be deleted.
 
+      Is_Repository : Boolean := False;
+      --  For folders with version control data, wherever they are
+
+      Is_Spared : Boolean := False;
+      --  For topmost repositories in which nothing is to be deleted because
+      --  some file would remain, and for the folders that contain them.
+
       Skipped : Boolean := False;
       --  True if not compared: files out of size limits or unreadable, links,
       --  special files, and folders that could not be enumerated.
@@ -201,6 +235,9 @@ package Defol with Elaborate_Body is
 
    function New_Link (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr;
 
+   function New_Report (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr;
+   --  The report being written, whose contents and size are irrelevant
+
    function New_Other (Path   : Den.Path;
                        Kind   : Den.Kinds;
                        Parent : Item_Ptr) return Item_Ptr;
@@ -208,6 +245,9 @@ package Defol with Elaborate_Body is
 
    function Data_Size (Item : Item_Ptr) return Sizes;
    --  The size for files, and 0 for anything else
+
+   function Name (Item : Item_Ptr) return String;
+   --  Last part of its path
 
    function Relative_Path (Item : Item_Ptr) return String;
    --  Path relative to its root; empty for the root itself
@@ -218,6 +258,10 @@ package Defol with Elaborate_Body is
 
    function Fate (Item : Item_Ptr) return Fates;
    --  To be used once matching is complete
+
+   function Repository (Item : Item_Ptr) return Item_Ptr;
+   --  The topmost repository that is, or contains, the item. Null if none. To
+   --  be used once enumeration is complete.
 
    function Is_Target (Item : Item_Ptr) return Boolean;
    --  True if it is in a tree where deletions happen, with multiple roots
@@ -324,15 +368,16 @@ package Defol with Elaborate_Body is
    --  Types to keep track of matching sets of files
 
    type Match is limited record
-      Members  : Item_Sets.Set;
-      Decided  : Boolean := False; --  The outcome of its members is known
-      Reported : Boolean := False;
+      Members : Item_Sets.Set;
    end record;
 
    type Match_Ptr is access all Match;
 
    package Id_Match_Maps is new
      Ada.Containers.Ordered_Maps (Item_Ptr, Match_Ptr, Smaller_Id);
+
+   package Match_Lists is new
+     Ada.Containers.Doubly_Linked_Lists (Match_Ptr);
 
    --  Types to keep track of hard links
 
@@ -411,7 +456,7 @@ package Defol with Elaborate_Body is
      Ada.Containers.Ordered_Maps
        (Overlapping_Dirs, Overlapping_Items_Ptr, Precedes);
 
-   package Error_Lists is new
+   package String_Vectors is new
      Ada.Containers.Indefinite_Vectors (Positive, String);
 
    package String_Lists is new
@@ -466,6 +511,10 @@ package Defol with Elaborate_Body is
 
       procedure Report_Remaining;
       --  Report the files in target trees that aren't part of any match
+
+      procedure Open_Report_File (Success : out Boolean);
+      --  Overwrites any previous one. It isn't necessary with the default
+      --  name, as that one is created only when there's something to write.
 
       procedure Finalize_Report_File;
       --  Closes the report file if open
@@ -533,13 +582,26 @@ package Defol with Elaborate_Body is
       function Deletion_Errors_Count return Natural;
       --  Deletion_Errors.Length getter
 
-      procedure Progress (Item            : Item_Ptr;
-                         Generator_Count : Natural := 0;
-                         Generator_Total : Natural := 0);
+      procedure Progress (Generator_Count : Natural := 0;
+                          Generator_Total : Natural := 0);
+      --  Show the current progress. It's too slow to do it for every pair.
 
    private
 
-      procedure Report_Matches (Size : Sizes);
+      procedure Decide_Outcomes (Match : Match_Ptr);
+      --  Find out which files in the match set are to be deleted
+
+      procedure Spare_Repositories (Matches : Match_Lists.List);
+      --  Given all match sets, already decided, keep the files in repositories
+      --  that wouldn't be completely deleted.
+
+      procedure Report_Matches (Matches : Match_Lists.List);
+      --  Decide, report and enqueue for deletion these match sets. All links
+      --  to the same data must be in the same call.
+
+      procedure Complete_Size (Size : Sizes);
+      --  To be called once there can't be more matches of this size. Reports
+      --  them, or defers it if it is too early.
 
       procedure Sweep_Counts_Above (Min_Size : Sizes'Base);
       --  Report and remove all Pair_Counts_By_Size entries with
@@ -584,7 +646,7 @@ package Defol with Elaborate_Body is
       Folders_Size_Freed : Sizes := 0;
       --  Deletion tracking
 
-      Deletion_Errors : Error_Lists.Vector;
+      Deletion_Errors : String_Vectors.Vector;
       --  Errors encountered during deletion
 
       Doomed_Size         : Sizes   := 0;
@@ -592,6 +654,9 @@ package Defol with Elaborate_Body is
       Linked_Size         : Sizes   := 0;
       --  Data that would be freed by deleting all files that could be, and
       --  files among those that don't free anything.
+
+      Older_Files         : Natural := 0;
+      --  Files that could be deleted and are older than all copies to be kept
 
       Total_Files_Seen    : Natural := 0;
       --  Total number of unique paths processed
@@ -646,6 +711,13 @@ package Defol with Elaborate_Body is
       --  identical files in one set). Those are deleted after being reported
       --  to the logfile. Once a size is fully explored, pending matches are
       --  reported and purged.
+
+      Deferred_Matches    : Match_Lists.List;
+      --  Match sets to be reported when matching is complete, in this order
+
+      Spared_Repositories : String_Vectors.Vector;
+      --  Descriptions of the repositories in which something could be deleted,
+      --  but won't.
 
       --  Report file management
       Report_File : Ada.Streams.Stream_IO.File_Type;
@@ -730,8 +802,15 @@ package Defol with Elaborate_Body is
                                   then "" & ASCII.LF
                                   else "" & ASCII.CR & ASCII.LF);
 
-   Report_File_Name : constant String := "defol_report.txt";
+   Default_Report_Name : constant String := "defol_report.txt";
+
+   Report_File_Name : constant String :=
+     (if Report_Path = "" then Default_Report_Name else Report_Path);
    --  Name of the report file generated by defol
+
+   Report_Identity : Defol_File_Ids.Identity;
+   --  Only known when there's a Report_Path. That file must be neither
+   --  compared, as we are writing to it, nor removed as part of the cleanup.
 
    First_Root : Item_Ptr;
    --  The first root given in the command line is special, as it determines
@@ -753,7 +832,10 @@ package Defol with Elaborate_Body is
       procedure Step (Pre  : String;
                       I, N : Long_Long_Integer := 0;
                       Post : String := "");
+      --  Progress of the current phase, shown only in a terminal
+
       procedure Completed (Info : String);
+      --  Say that a phase is complete, also when not in a terminal
 
       procedure Put_Line (Msg : String := "");
       --  Bypass logger levels and decorators; just print a line as long as

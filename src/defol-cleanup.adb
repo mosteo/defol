@@ -26,7 +26,9 @@ package body Defol.Cleanup is
          use GNAT.OS_Lib;
       begin
          if Den.Kind (This.Path) = Den.File and then
-           Den.Simple_Name (This.Path) = Report_File_Name
+           Den.Simple_Name (This.Path) = Default_Report_Name and then
+           not Defol_File_Ids.Same_File
+             (Defol_File_Ids.Identify (This.Path), Report_Identity)
          then
             Enter := False;  --  Not a directory anyway
             declare

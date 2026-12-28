@@ -94,6 +94,66 @@ package body Defol.Matching is
       Timer      : Stopwatch.Instance;
       Pair_Count : Natural := 0;
 
+      Hub_1, Hub_2 : Item_Ptr;
+      --  Empty files that, between both, can be paired with all others
+
+      --------------
+      -- Is_Empty --
+      --------------
+
+      function Is_Empty (Item : Item_Ptr) return Boolean is
+         --  Verify it by reading the file, which isn't necessary again later
+         Unused : Bytes_Ptr;
+         Length : Stream_Element_Count;
+      begin
+         if Item.Kind not in Den.File then
+            return False;
+         end if;
+         Item.Start.Get_Bytes (Unused, Length);
+         return Length = 0 and then Item.Start.Status = Read;
+      end Is_Empty;
+
+      -----------------
+      -- Choose_Hubs --
+      -----------------
+
+      procedure Choose_Hubs (Items : Item_Sets_By_Size.Set) is
+      begin
+         Hub_1 := null;
+         Hub_2 := null;
+
+         if Cur_Size > 0
+           or else (for all Item of Items =>
+                      Name (Item) = Name (Items.First_Element))
+         then
+            return; --  All pairs are needed, so don't read anything
+         end if;
+
+         for Item of Items loop
+            if Hub_1 = null then
+               if Is_Empty (Item) then
+                  Hub_1 := Item;
+               end if;
+            elsif Should_Match_Pair (Hub_1, Item) and then Is_Empty (Item) then
+               Hub_2 := Item;
+               exit;
+            end if;
+         end loop;
+      end Choose_Hubs;
+
+      ---------------
+      -- Is_Useful --
+      ---------------
+
+      function Is_Useful (Item1, Item2 : Item_Ptr) return Boolean
+      is (Cur_Size > 0
+          or else Item1 in Hub_1 | Hub_2
+          or else Item2 in Hub_1 | Hub_2
+          or else Name (Item1) = Name (Item2));
+      --  Empty files are all identical and there may be many, so pairing them
+      --  with the hubs is enough to have them all in the same match set. Two
+      --  files with the same name are needed too, for the overlap of folders.
+
       --------------
       -- Try_Pair --
       --------------
@@ -103,13 +163,15 @@ package body Defol.Matching is
       is
          --  Count and Total are for progress on the first item in the pairs
       begin
-         if Should_Match_Pair (Item1, Item2) then
+         if Is_Useful (Item1, Item2)
+           and then Should_Match_Pair (Item1, Item2)
+         then
             Pending_Items.Add_Pair (Item1, Item2);
             Pair_Count := Pair_Count + 1;
          end if;
 
          if Timer.Elapsed >= Simple_Logging.Spinner_Period then
-            Pending_Items.Progress (null, Count, Total);
+            Pending_Items.Progress (Count, Total);
             Timer.Reset;
          end if;
       end Try_Pair;
@@ -200,6 +262,7 @@ package body Defol.Matching is
             Pending_Items.Begin_Size_Group (Cur_Size);
 
             for Candidates of Split_By_Key (Group) loop
+               Choose_Hubs (Candidates);
                if not Match_Family and then not Match_Outsiders then
                   Generate_Primary_Pairs (Candidates);
                else

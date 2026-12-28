@@ -85,6 +85,9 @@ outcomes for each identical file in the set:
 - **Linked_In_Primary_Tree**, **Linked_In_Another_Tree**: Duplicate whose
   deletion wouldn't free any space (see [Hard links](#hard-links))
 
+With `--mark-older` there may be additional lines for some files, with kind
+**Older_In_Primary_Tree** or **Older_In_Another_Tree** (see [Dates](#dates)).
+
 The primary tree is the first folder given in the command line, which
 determines the classification of matches. A starter is the first file in the
 match set, but it is not a special file, just the first one found in a set of
@@ -96,7 +99,18 @@ tree.
 Match sets are deterministic, with files sorted by their match kind and path.
 
 Results are saved to a `defol_report.txt` file in the current working
-directory.
+directory. When there is nothing to report, this file isn't created, and one
+from a previous run is left as it was.
+
+Use `--report FILE` to write to another file, whose parent folder must exist.
+This file is always overwritten, even if there is nothing to report, and
+`defol` ends with an error before comparing anything if it can't be created. If
+it is within one of the folders to compare, it is ignored and counted as
+skipped.
+
+Use `--no-report` to not write any file. Use `--cleanup` to delete all files
+named `defol_report.txt` in the current directory and below. A file given with
+`--report` is never deleted.
 
 ### Hard Links
 
@@ -112,6 +126,54 @@ These figures presume that everything marked as `dele` is deleted.
 
 If the same folder is found through two different paths, for example because of
 a bind mount, nothing is deleted in it, as it would disappear from both.
+
+### Dates
+
+Modification dates aren't used to find duplicates nor to choose which ones to
+delete. However, if a file to be deleted is older than all its copies to be
+kept, its date would be lost, and it may be the original one. The number of
+such files, if there are any, is printed at the end.
+
+Use `--mark-older` to find them in the report. Each one has an additional line
+after its usual one, with the same columns but `info` instead of `dele`:
+
+```
+MATCHED_IN_ANOTHER_TREE dele 12 5000 /copy/photo.jpg
+OLDER_IN_ANOTHER_TREE info 12 5000 /copy/photo.jpg
+```
+
+Differences of up to two seconds are ignored, as that is the precision of some
+file systems.
+
+### Repositories
+
+Files in version control repositories are often found elsewhere, and deleting
+only some of them would leave a broken working copy. With `--atomic-repos`,
+nothing is deleted in a repository, neither files nor folders, unless all of
+its files would be deleted:
+
+```sh
+defol --atomic-repos -m 0 --same-path keep copy
+```
+
+- A repository is any folder containing `.git`, `.hg` or `.svn`. Only the
+  topmost one within the given paths counts, so submodules are part of the
+  repository that contains them. One of the given folders can be a repository
+  itself. However, a repository isn't detected when given only a path inside
+  it, so give the whole repository or a folder above it.
+- Use it with `-m 0`. Otherwise empty files are skipped, and the repositories
+  that contain any of them, which are most, are never deleted. This can be
+  slow with thousands of empty files with the same name, such as
+  `__init__.py`, unless `--same-path` is also used.
+- Links and special files never match, so repositories with any of them are
+  always kept. So are folders that can't be read completely.
+- Repositories in which some files would be deleted without this switch are
+  listed at the end.
+- The report is written, and deletions start, once everything is compared. For
+  this reason it can't be combined with `--now`.
+- Folders with subfolders are never deleted, so `--delete-dirs` by itself may
+  delete only part of a completely duplicated repository. Use `--delete` to
+  delete all its files.
 
 ## Duplicate Folder Detection
 
@@ -145,6 +207,10 @@ See `defol --help` for a full list of options and usage information. Note that
 `defol` defaults will exclude empty files and folders with little overlap from
 the report, which might produce misleading results if unaware. These behaviors
 can be changed with command line options.
+
+The progress of the comparison is shown only in a terminal. When the output is
+redirected to a file or another program, there is just a line for each
+completed phase, besides any warnings and the final report.
 
 Debug output can be enabled by defining the `DEFOL_DEBUG` environment variable,
 e.g.: `DEFOL_DEBUG= ../bin/defol`. Slightly less verbose output can be enabled
@@ -227,8 +293,11 @@ be shown separately.
 
 In a terminal, the map uses colors and Unicode characters. When redirected, or
 if the `NO_COLOR` environment variable is set, it is plain ASCII. Use
-`--map-style ansi` or `--map-style ascii` to force either one. The width is
-that of the terminal, unless the `COLUMNS` environment variable is exported.
+`--map-style ansi` or `--map-style ascii` to force either one.
+
+The width of the map is that of the terminal, or 80 characters when redirected.
+Use `--map-width N` to set another one, between 24 and 400, or export the
+`COLUMNS` environment variable. The former takes precedence.
 
 Use `--map-style utf8` for Unicode characters without colors or any other
 escape sequences, for example to save the map in a file or to paste it
@@ -259,7 +328,10 @@ cat defol_report.txt | grep MATCHED_IN_ANOTHER | cut -d' ' -f5- | while read fil
 # Replace ls -l with rm -i to interactively delete files or -f to force deletion
 ```
 
-File deletions are normally carried out after matching. When `--now` is used on top of `--dewit`, file deletions enqueued during matching are performed immediately, while directory deletions are still carried out after matching has completed.
+File deletions are normally carried out after matching. When `--now` is used on
+top of `--dewit`, file deletions enqueued during matching are performed
+immediately, while directory deletions are still carried out after matching has
+completed. Hence, `--now` also requires `--delete-files` or `--delete`.
 
 ## Disclaimer of Warranty
 

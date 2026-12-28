@@ -1,4 +1,4 @@
-private with AAA.Strings;
+with AAA.Strings;
 
 private with Ada.Finalization;
 private with Ada.Strings.Unbounded;
@@ -18,6 +18,13 @@ package Defol_Tests.Runs is
                        Content : String);
    --  Creates also any missing parent folders
 
+   procedure Set_Date (This   : in out Sandbox;
+                       Path   : String;
+                       Year   : Positive;
+                       Second : Natural := 0);
+   --  Set the modification time of an existing file to the given second of
+   --  that year (below 60).
+
    function Add_Pipe (This : in out Sandbox;
                       Path : String) return Boolean;
    --  Create a named pipe in an existing folder. Returns False if they aren't
@@ -28,6 +35,16 @@ package Defol_Tests.Runs is
                            Existing : String) return Boolean;
    --  Path will be a hard link to the Existing file. Returns False if not
    --  supported.
+
+   function Add_Soft_Link (This   : in out Sandbox;
+                           Path   : String;
+                           Target : String) return Boolean;
+   --  Same for a symbolic link. The target may not exist.
+
+   function Make_Unreadable (This : in out Sandbox;
+                             Path : String) return Boolean;
+   --  Remove all permissions of an existing folder. Returns False if it has no
+   --  effect, as when running with administrator rights.
 
    function Exists (This : in out Sandbox; Path : String) return Boolean;
 
@@ -47,9 +64,17 @@ package Defol_Tests.Runs is
    --  True if there is a line in the output of the last run with exactly these
    --  words, no matter the spaces between them.
 
+   Default_Report : constant String := "defol_report.txt";
+
+   function Report_Lines (This : in out Sandbox;
+                          File : String := Default_Report)
+                          return AAA.Strings.Vector;
+   --  Empty if there is no report
+
    function Reported (This   : in out Sandbox;
                       Path   : String := "";
-                      Word   : String := "") return Natural;
+                      Word   : String := "";
+                      File   : String := Default_Report) return Natural;
    --  Number of lines in the report for the given file or folder and with the
    --  given word (e.g. keep/dele, or the kind). When empty, any is good.
 
@@ -58,9 +83,10 @@ private
    use Ada.Strings.Unbounded;
 
    type Sandbox is new Ada.Finalization.Limited_Controlled with record
-      Path   : Unbounded_String; --  Absolute
-      Output : Unbounded_String;
-      Pipes  : AAA.Strings.Vector;
+      Path    : Unbounded_String; --  Absolute
+      Output  : Unbounded_String;
+      Special : AAA.Strings.Vector; --  Pipes and symbolic links
+      Locked  : AAA.Strings.Vector; --  Unreadable folders
    end record;
 
    overriding procedure Finalize (This : in out Sandbox);

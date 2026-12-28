@@ -13,6 +13,10 @@ package body Defol.Enumerating is
 
    use all type Den.Kinds;
 
+   function Is_Version_Control (Name : Den.Path) return Boolean
+   is (Name in ".git" | ".hg" | ".svn");
+   --  May also be a file: .git is so in submodules and worktrees
+
    ----------------
    -- Enumerator --
    ----------------
@@ -84,6 +88,10 @@ package body Defol.Enumerating is
                      Timer.Reset;
                   end if;
 
+                  if Is_Version_Control (Item) then
+                     Dir.Is_Repository := True;
+                  end if;
+
                   case Den.Kind (Full) is
                      when Directory =>
                         New_Item := New_Dir (Full, Dir);
@@ -92,10 +100,17 @@ package body Defol.Enumerating is
                         Enumeration_Stats.Increment_Dirs_Found;
                         Log_Progress;
                      when File =>
-                        New_Item := New_File (Full, Dir);
-                        Items.Add (Full, New_Item);
-                        Pending_Items.Add (New_Item);
-                        Enumeration_Stats.Increment_Files_Found;
+                        if Defol_File_Ids.Same_File
+                          (Defol_File_Ids.Identify (Full), Report_Identity)
+                        then
+                           Items.Add (Full, New_Report (Full, Dir));
+                           Logger.Info ("Ignoring report file: " & Full);
+                        else
+                           New_Item := New_File (Full, Dir);
+                           Items.Add (Full, New_Item);
+                           Pending_Items.Add (New_Item);
+                           Enumeration_Stats.Increment_Files_Found;
+                        end if;
                      when Softlink =>
                         New_Item := New_Link (Full, Dir);
                         Items.Add (Full, New_Item);
@@ -119,6 +134,8 @@ package body Defol.Enumerating is
       exception
          when others =>
             Dir.Skipped := True;
+            Dir.Is_Repository := True;
+            --  It might be one, so better to be conservative
             Logger.Warning ("Cannot enumerate: " & Path);
       end Enumerate;
 

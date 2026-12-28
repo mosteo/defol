@@ -324,6 +324,45 @@ procedure Defol_Tests.Treemap is
       end loop;
    end Nested_Alignment;
 
+   -----------------
+   -- Small_Guide --
+   -----------------
+
+   procedure Small_Guide is
+      --  Folders that would be too small to be nested in the other side
+
+      function Tree (Big, One, Two, Rest : Bytes) return Folder_Ptr is
+         Root  : constant Folder_Ptr := New_Folder ("root");
+         Outer : constant Folder_Ptr := New_Folder ("outer", Root);
+         Inner : constant Folder_Ptr := New_Folder ("inner", Outer);
+      begin
+         Add_File (New_Folder ("big", Root), Big, Unmatched);
+         Add_File (New_Folder ("rest", Outer), Rest, Unmatched);
+         Add_File (New_Folder ("one", Inner), One, Unmatched);
+         Add_File (New_Folder ("two", Inner), Two, Unmatched);
+         return Root;
+      end Tree;
+
+      Guide : constant Folder_Ptr := Tree (1_000_000, 3, 2, 1);
+      Root  : constant Folder_Ptr := Tree (1, 4_000, 5_000, 1_000);
+   begin
+      for Width in 40 .. 90 loop
+         for Height in 16 .. 30 loop
+            declare
+               Text : constant String :=
+                        Render (Root, Width, Height, Align_To => Guide);
+               One  : constant Natural :=
+                        Ada.Strings.Fixed.Index (Text, "+one");
+               Two  : constant Natural :=
+                        Ada.Strings.Fixed.Index (Text, "+two");
+            begin
+               --  The order is still that of the guide
+               Assert (One > 0 and then One < Two, Text);
+            end;
+         end loop;
+      end loop;
+   end Small_Guide;
+
    -----------
    -- Names --
    -----------
@@ -425,6 +464,7 @@ begin
    Links;
    Alignment;
    Nested_Alignment;
+   Small_Guide;
    Names;
    Many_Boxes;
 

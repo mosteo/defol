@@ -8,8 +8,6 @@ package body Defol.Mapping is
 
    use Defol_Treemap;
 
-   Max_Width  : constant := 400;
-   Min_Width  : constant := 24;
    Max_Height : constant := 24;
    Min_Height : constant := 8;
    --  Of the whole map. The maximum height is used when the actual height of
@@ -29,7 +27,9 @@ package body Defol.Mapping is
    -- Print_Map --
    ---------------
 
-   procedure Print_Map (Mode : Defol_Treemap.Modes) is
+   procedure Print_Map (Mode  : Defol_Treemap.Modes;
+                        Width : Natural := 0)
+   is
 
       Folders     : Folder_Maps.Map;
       First, Last : Folder_Ptr;
@@ -141,23 +141,25 @@ package body Defol.Mapping is
                   else "~" & Image (Size (Folder) / Cells)), Size_Width)
           & (1 .. Files_Width => ' '));
 
-      Width  : constant Positive :=
-                 Integer'Max
-                   (Min_Width,
-                    Integer'Min (Max_Width, Defol_Terminal.Columns));
+      Columns : constant Widths :=
+                  (if Width in Widths
+                   then Width
+                   else Integer'Max
+                     (Widths'First,
+                      Integer'Min (Widths'Last, Defol_Terminal.Columns)));
       Rows   : constant Natural := Defol_Terminal.Rows;
       Height : constant Positive :=
                  Integer'Max
                    (Min_Height,
                     Integer'Min
-                      (Width / 3,
+                      (Columns / 3,
                        (if Rows > 0 then Rows - Other_Rows else Max_Height)));
 
       Half   : constant Positive :=
-                 (if Single_Root then Width else (Width - Gap) / 2);
+                 (if Single_Root then Columns else (Columns - Gap) / 2);
       Cells  : constant Bytes := Bytes (Half * Height);
 
-      Map    : Canvas (Width, Height, Mode);
+      Map    : Canvas (Columns, Height, Mode);
 
       Keep   : constant String := "KEEP:   ";
       Target : constant String := "TARGET: ";
@@ -177,7 +179,7 @@ package body Defol.Mapping is
          Print_Heading
            ("Right, " & (if Target_Primary then Keep else Target),
             Other_Root, Last);
-         Draw (Map, Last, Width - Half + 1, 1, Half, Height,
+         Draw (Map, Last, Columns - Half + 1, 1, Half, Height,
                Align_To => First);
       end if;
 

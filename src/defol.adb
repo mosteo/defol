@@ -74,7 +74,14 @@ package body Defol is
 
       procedure Completed (Info : String) is
       begin
-         Progress.New_Line (Info);
+         if SL.Is_TTY then
+            Progress.Step (Clear => True);
+            --  Otherwise some of the previous text might remain after Info
+            Progress.New_Line (Info);
+         else
+            --  Simple_Logging would print only an empty line
+            Put_Line (SL.U ("✔ ") & Info);
+         end if;
       end Completed;
    end Logger;
 
@@ -478,6 +485,7 @@ package body Defol is
           Id      => Next_Item_Id,
           Kind    => Kind,
           Path    => Path,
+          Name_Length => Den.Simple_Name (Path)'Length,
           Size    => Size,
           Start   => <>,
           Ending  => <>,
@@ -511,6 +519,17 @@ package body Defol is
    function New_Link (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr
    is (New_Item (Path, Softlink, Sizes (Den.Target_Length (Path)), Parent));
 
+   ----------------
+   -- New_Report --
+   ----------------
+
+   function New_Report (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr is
+   begin
+      return Result : constant Item_Ptr := New_Item (Path, File, 0, Parent) do
+         Result.Skipped := True;
+      end return;
+   end New_Report;
+
    ---------------
    -- New_Other --
    ---------------
@@ -526,6 +545,13 @@ package body Defol is
 
    function Data_Size (Item : Item_Ptr) return Sizes
    is (if Item.Kind = File then Item.Size else 0);
+
+   ----------
+   -- Name --
+   ----------
+
+   function Name (Item : Item_Ptr) return String
+   is (Item.Path (Item.Path'Last - Item.Name_Length + 1 .. Item.Path'Last));
 
    -------------------
    -- Relative_Path --
@@ -584,6 +610,24 @@ package body Defol is
          return False;
       end if;
    end Frees_Data;
+
+   ----------------
+   -- Repository --
+   ----------------
+
+   function Repository (Item : Item_Ptr) return Item_Ptr is
+      Result : Item_Ptr;
+      Folder : Item_Ptr := Item;
+   begin
+      while Folder /= null loop
+         if Folder.Is_Repository then
+            Result := Folder;
+         end if;
+         Folder := Folder.Parent;
+      end loop;
+
+      return Result;
+   end Repository;
 
    ---------------
    -- Is_Target --
@@ -667,7 +711,7 @@ package body Defol is
    is (if Same_Path then
           Relative_Path (Item)
        elsif Namesake then
-          Den.Simple_Name (Item.Path)
+          Name (Item)
        else
           "");
 
@@ -692,12 +736,13 @@ package body Defol is
             --  whose last Done fired while generation was still in progress).
             --  Doing it here ensures nobody sees matching as finished before
             --  all matches are reported.
-            Sweep_Counts_Above (Sizes'First);
+            Sweep_Counts_Above (Sizes'First - 1);
             if not Pair_Counts_By_Size.Is_Empty then
                Logger.Warning ("Pair_Counts_By_Size not empty at end:"
                   & Pair_Counts_By_Size.Length'Image & " entries remaining");
             end if;
 
+            Report_Matches (Deferred_Matches);
             Report_Directory_Overlaps;
             Dir_Overlaps_Reported := True;
          end if;
@@ -764,9 +809,40 @@ package body Defol is
             return False;
          end if;
 
+         --  Don't delete part of a repository that would remain, nor a folder
+         --  that contains one.
+         if Dir.Is_Spared
+           or else (Repository (Dir) /= null
+                    and then Repository (Dir).Is_Spared)
+         then
+            return False;
+         end if;
+
          --  Delete if dir is in a target tree and other is in a kept tree
          return Is_Target (Dir) and then not Is_Target (Other_Dir);
       end Should_Delete_Dir;
+
+      ----------------------
+      -- Open_Report_File --
+      ----------------------
+
+      procedure Open_Report_File (Success : out Boolean) is
+         use Ada.Streams.Stream_IO;
+      begin
+         Create (Report_File, Out_File, Report_File_Name);
+         Flush (Report_File);
+         File_Open := True;
+         Success   := True;
+
+         if Report_Path /= "" then
+            Report_Identity :=
+              Defol_File_Ids.Identify
+                (GNAT.OS_Lib.Normalize_Pathname (Report_Path));
+         end if;
+      exception
+         when others =>
+            Success := False;
+      end Open_Report_File;
 
       -----------------------
       -- Write_To_Report_File --
@@ -776,17 +852,18 @@ package body Defol is
          use Ada.Streams.Stream_IO;
 
          Line_With_Newline : constant String := Line & New_Line;
+         Success           : Boolean;
       begin
+         if not Write_Report then
+            return;
+         end if;
+
          --  Initialize file on first use
          if not File_Open then
-            begin
-               Create (Report_File, Out_File, Report_File_Name);
-               Flush (Report_File);
-               File_Open := True;
-            exception
-               when others =>
-                  Logger.Warning ("Could not create " & Report_File_Name);
-            end;
+            Open_Report_File (Success);
+            if not Success then
+               Logger.Warning ("Could not create " & Report_File_Name);
+            end if;
          end if;
 
          if File_Open then
@@ -807,9 +884,12 @@ package body Defol is
                           Id     : Positive;
                           Item   : Item_Ptr) return String
       is (Kind'Image
-          & (if Item.Outcome in Defol_Treemap.Deleted_Statuses
-             then " dele"
-             else " keep")
+          & (if Kind in Older_Kinds then
+                " info"
+             elsif Item.Outcome in Defol_Treemap.Deleted_Statuses then
+                " dele"
+             else
+                " keep")
           & Id'Image
           & Data_Size (Item)'Image
           & " " & Item.Path);
@@ -871,62 +951,137 @@ package body Defol is
          end if;
       end Finalize_Report_File;
 
+      ---------------------
+      -- Decide_Outcomes --
+      ---------------------
+
+      procedure Decide_Outcomes (Match : Match_Ptr) is
+         use Defol_File_Ids;
+
+         Reference_Item : constant Item_Ptr := Select_Reference_Item (Match);
+
+         Unlinked : Id_Item_Maps.Map;
+         --  Files to keep that should have a single path
+      begin
+         for Item of Match.Members loop
+            if Should_Delete_File (Item, Reference_Item) then
+               Item.Outcome := Defol_Treemap.Doomed;
+            else
+               Item.Outcome := Defol_Treemap.Kept;
+               if Item.Identity.Known
+                 and then not Has_Links (Item.Identity)
+               then
+                  Unlinked.Include (Item.Identity, Item);
+               end if;
+            end if;
+         end loop;
+
+         for Item of Match.Members loop
+            if Item.Outcome in Defol_Treemap.Deleted_Statuses
+              and then Item.Identity.Known
+              and then not Has_Links (Item.Identity)
+              and then Unlinked.Contains (Item.Identity)
+            then
+               Item.Outcome := Defol_Treemap.Kept;
+               Logger.Warning
+                 ("Keeping " & Item.Path & " because it is the same file"
+                  & " as " & Unlinked (Item.Identity).Path);
+            end if;
+         end loop;
+      end Decide_Outcomes;
+
+      ------------------------
+      -- Spare_Repositories --
+      ------------------------
+
+      procedure Spare_Repositories (Matches : Match_Lists.List) is
+
+         type Counts is record
+            Files     : Natural := 0;
+            Remaining : Natural := 0; --  Among those files
+         end record;
+
+         package Count_Maps is new
+           Ada.Containers.Ordered_Maps (Item_Ptr, Counts, Earlier_Path);
+
+         Repositories : Count_Maps.Map;
+
+         Reported : Item_Sets.Set;
+
+         -----------
+         -- Count --
+         -----------
+
+         procedure Count (Item : Item_Ptr) is
+            Repo     : constant Item_Ptr := Repository (Item);
+            Position : Count_Maps.Cursor;
+            Inserted : Boolean;
+         begin
+            --  Folders matter only when their contents are unknown
+
+            if Repo = null
+              or else (Item.Kind = Directory and then not Item.Skipped)
+            then
+               return;
+            end if;
+
+            Repositories.Insert (Repo, Position, Inserted);
+            Repositories (Position).Files := Repositories (Position).Files + 1;
+            if Item.Outcome not in Defol_Treemap.Deleted_Statuses then
+               Repositories (Position).Remaining :=
+                 Repositories (Position).Remaining + 1;
+            end if;
+         end Count;
+
+      begin
+         Defol.Items.Iterate (Count'Access);
+
+         for Cursor in Repositories.Iterate loop
+            if Repositories (Cursor).Remaining > 0 then
+               declare
+                  Folder : Item_Ptr := Count_Maps.Key (Cursor);
+               begin
+                  while Folder /= null loop
+                     Folder.Is_Spared := True;
+                     Folder := Folder.Parent;
+                  end loop;
+               end;
+            end if;
+         end loop;
+
+         for Match of Matches loop
+            for Item of Match.Members loop
+               if Item.Outcome in Defol_Treemap.Deleted_Statuses
+                 and then Repository (Item) /= null
+                 and then Repository (Item).Is_Spared
+               then
+                  Item.Outcome := Defol_Treemap.Kept;
+                  Reported.Include (Repository (Item));
+               end if;
+            end loop;
+         end loop;
+
+         for Repo of Reported loop
+            Spared_Repositories.Append
+              (Repo.Path & " ("
+               & AAA.Strings.Trim (Repositories (Repo).Remaining'Image)
+               & " of"
+               & Repositories (Repo).Files'Image
+               & " files would remain)");
+         end loop;
+      end Spare_Repositories;
+
       --------------------
       -- Report_Matches --
       --------------------
 
-      procedure Report_Matches (Size : Defol.Sizes) is
+      procedure Report_Matches (Matches : Match_Lists.List) is
 
          Links : Id_Counters.Map;
-         --  Hard links to be deleted. As all links to the same data have the
-         --  same size, they are reported (if at all) in the same call.
+         --  Hard links to be deleted
 
-         function Is_Ready (M : Match_Ptr) return Boolean
-         is (not M.Reported and then M.Members.First_Element.Size = Size);
-
-         ---------------------
-         -- Decide_Outcomes --
-         ---------------------
-
-         procedure Decide_Outcomes (M : Match_Ptr) is
-            use Defol_File_Ids;
-
-            Reference_Item : constant Item_Ptr := Select_Reference_Item (M);
-
-            Unlinked : Id_Item_Maps.Map;
-            --  Files to keep that should have a single path
-         begin
-            M.Decided := True;
-
-            for Item of M.Members loop
-               if Should_Delete_File (Item, Reference_Item) then
-                  Item.Outcome := Defol_Treemap.Doomed;
-               else
-                  Item.Outcome := Defol_Treemap.Kept;
-                  if Item.Identity.Known
-                    and then not Has_Links (Item.Identity)
-                  then
-                     Unlinked.Include (Item.Identity, Item);
-                  end if;
-               end if;
-            end loop;
-
-            for Item of M.Members loop
-               if Item.Outcome in Defol_Treemap.Deleted_Statuses then
-                  if Item.Identity.Known
-                    and then not Has_Links (Item.Identity)
-                    and then Unlinked.Contains (Item.Identity)
-                  then
-                     Item.Outcome := Defol_Treemap.Kept;
-                     Logger.Warning
-                       ("Keeping " & Item.Path & " because it is the same file"
-                        & " as " & Unlinked (Item.Identity).Path);
-                  else
-                     Count_Link (Links, Item);
-                  end if;
-               end if;
-            end loop;
-         end Decide_Outcomes;
+         Doomed_Items : Id_Match_Maps.Map;
+         --  To always go through them in the same order
 
          ------------------
          -- Report_Match --
@@ -934,6 +1089,32 @@ package body Defol is
 
          procedure Report_Match (M : Match) is
             Reference_Item : Item_Ptr := null;
+
+            Oldest_Kept : Defol_File_Ids.Identity;
+            --  Not known if there isn't any
+
+            --------------
+            -- Is_Older --
+            --------------
+
+            function Is_Older (Item : Item_Ptr) return Boolean
+            is (Item.Outcome in Defol_Treemap.Deleted_Statuses
+                and then Defol_File_Ids.Is_Older (Item.Identity, Oldest_Kept));
+            --  True if deleting it loses the earliest date in the match set
+
+            ------------
+            -- Report --
+            ------------
+
+            procedure Report (Kind : Match_Kinds; Item : Item_Ptr) is
+               Line : constant String :=
+                 File_Line (Kind, M.Members.First_Element.Id, Item);
+            begin
+               --  Console output (respects log level)
+               Logger.Info (Line);
+               --  File output (always)
+               Write_To_Report_File (Line);
+            end Report;
 
             ----------------------
             -- Compute_Match_Kind --
@@ -973,6 +1154,7 @@ package body Defol is
             end Compute_Match_Kind;
 
             use type Ada.Containers.Count_Type;
+            use type Interfaces.Integer_64;
          begin
             Dupes := Dupes + Natural (M.Members.Length) - 1;
             Duped := Duped + M.Members.First_Element.Size
@@ -989,9 +1171,24 @@ package body Defol is
                   when Defol_Treemap.Linked =>
                      Linked_Files := Linked_Files + 1;
                      Linked_Size  := Linked_Size + Item.Size;
-                  when others =>
+                  when Defol_Treemap.Kept =>
+                     if Item.Identity.Known
+                       and then
+                         (not Oldest_Kept.Known
+                          or else Item.Identity.Modified
+                                  < Oldest_Kept.Modified)
+                     then
+                        Oldest_Kept := Item.Identity;
+                     end if;
+                  when Defol_Treemap.Unmatched =>
                      null;
                end case;
+            end loop;
+
+            for Item of M.Members loop
+               if Is_Older (Item) then
+                  Older_Files := Older_Files + 1;
+               end if;
             end loop;
 
             Logger.Info (""); --  Break from progress line
@@ -1000,18 +1197,15 @@ package body Defol is
             --  of match kind.
             for K in Match_Kinds'Range loop
                for Item of M.Members loop
-                  declare
-                     Kind : constant Match_Kinds := Compute_Match_Kind (Item);
-                     Match_Line : constant String :=
-                       File_Line (Kind, M.Members.First_Element.Id, Item);
-                  begin
-                     if Kind = K then
-                        --  Console output (respects log level)
-                        Logger.Info (Match_Line);
-                        --  File output (always)
-                        Write_To_Report_File (Match_Line);
+                  if Compute_Match_Kind (Item) = K then
+                     Report (K, Item);
+                     if Mark_Older and then Is_Older (Item) then
+                        Report ((if Item.Root = First_Root
+                                 then Older_In_Primary_Tree
+                                 else Older_In_Another_Tree),
+                                Item);
                      end if;
-                  end;
+                  end if;
                end loop;
             end loop;
 
@@ -1020,71 +1214,78 @@ package body Defol is
          end Report_Match;
 
       begin
+         --  Before reporting anything, find out what is to be deleted, as
+         --  links to the same data may be in several match groups, and
+         --  repositories depend on all of them.
+
+         for Match of Matches loop
+            Decide_Outcomes (Match);
+         end loop;
+
+         if Atomic_Repos then
+            Spare_Repositories (Matches);
+         end if;
+
+         for Match of Matches loop
+            for Item of Match.Members loop
+               if Item.Outcome in Defol_Treemap.Deleted_Statuses then
+                  Count_Link (Links, Item);
+                  Doomed_Items.Insert (Item, Match);
+               end if;
+            end loop;
+         end loop;
+
+         for Cursor in Doomed_Items.Iterate loop
+            if not Frees_Data (Links, Id_Match_Maps.Key (Cursor)) then
+               Id_Match_Maps.Key (Cursor).Outcome := Defol_Treemap.Linked;
+            end if;
+         end loop;
+
+         for Match of Matches loop
+            --  Delete files from this match if deletion is enabled
+            if Delete_Files_Mode then
+               Enqueue_Files_For_Deletion (Match);
+            end if;
+
+            Report_Match (Match.all);
+         end loop;
+      end Report_Matches;
+
+      -------------------
+      -- Complete_Size --
+      -------------------
+
+      procedure Complete_Size (Size : Defol.Sizes) is
+         Matches : Match_Lists.List;
+         Members : Item_Sets.Set;
+      begin
          Logger.Debug ("Reporting matches for size" & Size'Image);
          --  Update progress
          Sizes_Processed := Sizes_Processed + 1;
 
-         --  Before reporting anything, find out what is to be deleted, as
-         --  links to the same data may be in several match groups.
-         for Match of Pending_Matches loop
-            if Is_Ready (Match) and then not Match.Decided then
-               Decide_Outcomes (Match);
-            end if;
-         end loop;
-
+         --  Take each match set of this size once, no matter its members
          for Cursor in Pending_Matches.Iterate loop
             declare
-               use type Defol_Treemap.Statuses;
-               Item : constant Item_Ptr := Id_Match_Maps.Key (Cursor);
+               Item  : constant Item_Ptr  := Id_Match_Maps.Key (Cursor);
+               Match : constant Match_Ptr := Id_Match_Maps.Element (Cursor);
             begin
-               if Is_Ready (Id_Match_Maps.Element (Cursor))
-                 and then Item.Outcome = Defol_Treemap.Doomed
-                 and then not Frees_Data (Links, Item)
-               then
-                  Item.Outcome := Defol_Treemap.Linked;
+               if Item.Size = Size and then not Members.Contains (Item) then
+                  Matches.Append (Match);
+                  Members.Union (Match.Members);
                end if;
             end;
          end loop;
 
-         --  Report all match groups for this size
-         for Match of Pending_Matches loop
-            --  Only report if this item has the target size and the match
-            --  hasn't been reported yet
-            if Is_Ready (Match) then
-               --  Delete files from this match if deletion is enabled
-               if Delete_Files_Mode then
-                  Enqueue_Files_For_Deletion (Match);
-               end if;
-
-               Match.Reported := True;
-               Report_Match (Match.all);
-            end if;
+         for Item of Members loop
+            Pending_Matches.Delete (Item);
          end loop;
 
-         --  Remove all entries for already reported matches
-         declare
-            Items_To_Remove : Item_Sets.Set;
-         begin
-            --  Collect items that belong to reported matches
-            for Cursor in Pending_Matches.Iterate loop
-               declare
-                  Item        : constant Item_Ptr :=
-                    Id_Match_Maps.Key (Cursor);
-                  Match_Group : constant Match_Ptr :=
-                    Id_Match_Maps.Element (Cursor);
-               begin
-                  if Match_Group.Reported then
-                     Items_To_Remove.Insert (Item);
-                  end if;
-               end;
-            end loop;
-
-            --  Remove the collected items from Pending_Matches
-            for Item of Items_To_Remove loop
-               Pending_Matches.Delete (Item);
-            end loop;
-         end;
-      end Report_Matches;
+         if Atomic_Repos then
+            Deferred_Matches.Splice (Match_Lists.No_Element, Matches);
+         else
+            Report_Matches (Matches);
+         end if;
+      end Complete_Size;
 
       ------------------------
       -- Sweep_Counts_Above --
@@ -1103,7 +1304,7 @@ package body Defol is
                         or else Key (Cursor) /= Current_Generating_Size)
             then
                Logger.Debug ("Sweeping size:" & Key (Cursor)'Image);
-               Report_Matches (Key (Cursor));
+               Complete_Size (Key (Cursor));
                Pair_Counts_By_Size.Delete (Cursor);
             end if;
             Cursor := Next_C;
@@ -1142,8 +1343,6 @@ package body Defol is
          then
             Sweep_Counts_Above (First.Size - 1);
          end if;
-
-         Progress (First);
 
          Busy_Workers := Busy_Workers - 1;
       end Done;
@@ -1275,8 +1474,8 @@ package body Defol is
          end if;
 
          --  Calculate filename size if base names are identical
-         if Den.Simple_Name (First.Path) = Den.Simple_Name (Second.Path) then
-            Filename_Size := Sizes (Den.Simple_Name (First.Path)'Length);
+         if Name (First) = Name (Second) then
+            Filename_Size := Sizes (First.Name_Length);
          end if;
 
          --  Create overlap key (automatically orders directories by ID)
@@ -1495,7 +1694,7 @@ package body Defol is
             First  := P.First;
             Second := P.Second;
             Pairs.Delete_First;
-            Progress (First);
+            Last_Progress_Size := First.Size;
          end;
       end Get;
 
@@ -1592,7 +1791,7 @@ package body Defol is
          else
             Logger.Debug ("No pairs of this size, attempting next size...");
          end if;
-         --  Report_Matches is not called here: the next Done call for a pair
+         --  Complete_Size is not called here: the next Done call for a pair
          --  of smaller size will sweep it via Sweep_Counts_Above.
       end End_Size_Group;
 
@@ -1609,8 +1808,7 @@ package body Defol is
       -- Progress --
       --------------
 
-      procedure Progress (Item            : Item_Ptr;
-                          Generator_Count : Natural := 0;
+      procedure Progress (Generator_Count : Natural := 0;
                           Generator_Total : Natural := 0) is
          use AAA.Strings;
 
@@ -1656,10 +1854,6 @@ package body Defol is
       begin
          if Acum_Processed > Acum_Size then
             raise Program_Error;
-         end if;
-
-         if Item /= null then
-            Last_Progress_Size := Item.Size;
          end if;
 
          if Generator_Count > 0 then
@@ -1761,6 +1955,10 @@ package body Defol is
                else Duration (Float (IO_Wait_Seconds) * 100.0
                     / Float'Max (1.0, Float (Timer.Elapsed))));
 
+         Has_Report : constant Boolean :=
+           Write_Report and then (Report_Path /= "" or else not Cleanup);
+         --  False also if it has just been deleted
+
       begin
          --  Count sizes that had multiple files
          for Cursor in Item_Counts_By_Size.Iterate loop
@@ -1779,7 +1977,7 @@ package body Defol is
 
          --  Print the closing report
          Put_Line ("");
-         if not Cleanup then
+         if Has_Report then
             Put_Line ("Report written to " & Report_File_Name & ".");
          end if;
          Put_Line ("Completed search in " & Timer.Image & " seconds using "
@@ -1835,6 +2033,21 @@ package body Defol is
             Put_Line ("This excludes " & Trim (Linked_Files'Image)
                   & " files with " & To_GB (Linked_Size)
                   & " GBs that are hard links to data that would remain.");
+         end if;
+         if Older_Files > 0 then
+            Put_Line ("Files marked as 'dele' that are older than all their"
+                  & " copies marked as 'keep': "
+                  & Trim (Older_Files'Image)
+                  & (if Mark_Older or else not Has_Report
+                     then "."
+                     else " (list them with --mark-older)."));
+         end if;
+         if not Spared_Repositories.Is_Empty then
+            Put_Line ("Nothing is to be deleted in these repositories, as"
+                  & " some of their files would remain:");
+            for Repository of Spared_Repositories loop
+               Put_Line ("  " & Repository);
+            end loop;
          end if;
       end Print_Closing_Report;
 
@@ -2444,11 +2657,10 @@ package body Defol is
 
          declare
             Ancestor : Item_Ptr := Item.Parent;
-            Name_Len : constant Sizes := Sizes (Den.Simple_Name (Path)'Length);
          begin
             while Ancestor /= null loop
                Ancestor.Size := Ancestor.Size + Item.Size;
-               Ancestor.Size := Ancestor.Size + Name_Len;
+               Ancestor.Size := Ancestor.Size + Sizes (Item.Name_Length);
 
                Ancestor := Ancestor.Parent;
             end loop;
@@ -2516,14 +2728,15 @@ package body Defol is
       L_Bytes, R_Bytes   : Bytes_Ptr;
       L_Length, R_Length : Stream_Element_Count;
    begin
-      --  If either file is unreadable, they can't be the same
-      if L.Status = Unreadable or else R.Status = Unreadable then
-         return False;
-      end if;
-
       --  Get pointers to the bytes from both objects
       L.Get_Bytes (L_Bytes, L_Length);
       R.Get_Bytes (R_Bytes, R_Length);
+
+      --  If either file is unreadable, they can't be the same. This isn't
+      --  known until trying to read them, and then their length is 0.
+      if L.Status = Unreadable or else R.Status = Unreadable then
+         return False;
+      end if;
 
       --  If the lengths are different, they can't be the same
       if L_Length /= R_Length then

@@ -883,7 +883,12 @@ package body Defol_Treemap is
    ------------
 
    function Inside (Where : Area) return Area
-   is (Where.X + 1, Where.Y + 1, Where.Width - 2, Where.Height - 2);
+   is (X      => Where.X + 1,
+       Y      => Where.Y + 1,
+       Width  => Positive'Max (1, Where.Width - 2),
+       Height => Positive'Max (1, Where.Height - 2));
+   --  Areas with a box are always large enough. However, those in a guide may
+   --  be too small for boxes, and then only the order in the guide matters.
 
    ------------------
    -- Inside_Guide --
