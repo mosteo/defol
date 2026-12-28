@@ -208,6 +208,10 @@ See `defol --help` for a full list of options and usage information. Note that
 the report, which might produce misleading results if unaware. These behaviors
 can be changed with command line options.
 
+The progress of the comparison is shown only in a terminal. When the output is
+redirected to a file or another program, there is just a line for each
+completed phase, besides any warnings and the final report.
+
 Debug output can be enabled by defining the `DEFOL_DEBUG` environment variable,
 e.g.: `DEFOL_DEBUG= ../bin/defol`. Slightly less verbose output can be enabled
 by defining the `DEFOL_VERBOSE` environment variable.

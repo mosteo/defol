@@ -74,7 +74,12 @@ package body Defol is
 
       procedure Completed (Info : String) is
       begin
-         Progress.New_Line (Info);
+         if SL.Is_TTY then
+            Progress.New_Line (Info);
+         else
+            --  Simple_Logging would print only an empty line
+            Put_Line (SL.U ("✔ ") & Info);
+         end if;
       end Completed;
    end Logger;
 

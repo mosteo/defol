@@ -379,7 +379,7 @@ begin
       GNAT.IO.Put_Line
         ("  - A box named +N groups N folders too small to be shown.");
       GNAT.IO.Put_Line ("");
-      GNAT.IO.Put_Line ("Status line fields:");
+      GNAT.IO.Put_Line ("Status line fields (shown only in a terminal):");
       GNAT.IO.Put_Line
         ("[<overall progress>%][<read>/<total>GB]"
          & "[files:<done>/<total>]"
@@ -700,7 +700,6 @@ begin
          end if;
       end if;
 
-      Simple_Logging.Is_TTY := True;
       Simple_Logging.ASCII_Only := False;
       Simple_Logging.Level := Simple_Logging.Warning;
       if GNAT.OS_Lib.Pid_To_Integer (GNAT.OS_Lib.Current_Process_Id) mod 2 = 0
@@ -721,6 +720,10 @@ begin
       then
          Simple_Logging.Level := Simple_Logging.Detail;
       end if;
+
+      --  Don't show progress when nobody would see it, or wants to
+      Simple_Logging.Is_TTY :=
+        Defol_Terminal.Is_TTY and then SL.Level > SL.Error;
 
       Single_Root := not Several_Roots;
 

@@ -824,7 +824,10 @@ package Defol with Elaborate_Body is
       procedure Step (Pre  : String;
                       I, N : Long_Long_Integer := 0;
                       Post : String := "");
+      --  Progress of the current phase, shown only in a terminal
+
       procedure Completed (Info : String);
+      --  Say that a phase is complete, also when not in a terminal
 
       procedure Put_Line (Msg : String := "");
       --  Bypass logger levels and decorators; just print a line as long as
