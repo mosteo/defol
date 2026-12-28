@@ -58,6 +58,13 @@ procedure Defol_Tests.Empty_Files is
       Expect (Box, "-o one two three", Count, 3 * Count);
       Expect (Box, "-i one two three", Count, 3 * Count);
 
+      --  A file given as root is the first one to be found
+
+      Box.Add_File ("file", "");
+      Expect (Box, "one file two", Count, 2 * Count + 1);
+      Box.Add_File ("other", "");
+      Expect (Box, "--same-path file other two/x/b1", 1, 2);
+
       Box.Run ("-m 0 two");
       Assert (Box.Reported (Word => "keep") = 1);
       Assert (Box.Reported (Word => "dele") = 2 * Count - 1);
@@ -107,22 +114,47 @@ procedure Defol_Tests.Empty_Files is
    -- Unreadable --
    ----------------
 
-   procedure Unreadable is
-      --  The first file can't be relied upon to find all the others
+   procedure Unreadable (File : String) is
+      --  This file can't be relied upon to find all the others
       Box : Runs.Sandbox;
    begin
-      Add (Box, "one", "a");
+      Box.Add_File ("one/a1", "");
+      Box.Add_File ("one/a2", "");
       Add (Box, "two", "b");
-      if not Box.Make_Unreadable ("one/a1") then
+      if not Box.Make_Unreadable (File) then
          return; --  Unsupported
       end if;
       Box.Run ("-m 0 one two");
-      Assert (Box.Reported ("one/a2", "keep") = 1);
+      Assert (Box.Reported (Word => "keep") = 1);
       Assert (Box.Reported (Word => "dele") = Count);
    end Unreadable;
+
+   ---------------
+   -- Not_Empty --
+   ---------------
+
+   procedure Not_Empty is
+      --  For files with contents all pairs are needed
+      Box : Runs.Sandbox;
+   begin
+      Box.Add_File ("one/x", "a");
+      Box.Add_File ("one/z", "b");
+      for I in 1 .. 3 loop
+         Box.Add_File ("two/p" & Trim (I'Image), "b");
+         Box.Add_File ("two/q" & Trim (I'Image), "a");
+      end loop;
+      Box.Run ("one two");
+      Assert (Box.Reported (Word => "keep") = 2);
+      Assert (Box.Reported (Word => "dele") = 6);
+   end Not_Empty;
 
 begin
    Different_Names;
    Same_Names;
-   Unreadable;
+   Not_Empty;
+
+   --  One of them has to be the first one found
+
+   Unreadable ("one/a1");
+   Unreadable ("one/a2");
 end Defol_Tests.Empty_Files;

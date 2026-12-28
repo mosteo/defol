@@ -2728,14 +2728,15 @@ package body Defol is
       L_Bytes, R_Bytes   : Bytes_Ptr;
       L_Length, R_Length : Stream_Element_Count;
    begin
-      --  If either file is unreadable, they can't be the same
-      if L.Status = Unreadable or else R.Status = Unreadable then
-         return False;
-      end if;
-
       --  Get pointers to the bytes from both objects
       L.Get_Bytes (L_Bytes, L_Length);
       R.Get_Bytes (R_Bytes, R_Length);
+
+      --  If either file is unreadable, they can't be the same. This isn't
+      --  known until trying to read them, and then their length is 0.
+      if L.Status = Unreadable or else R.Status = Unreadable then
+         return False;
+      end if;
 
       --  If the lengths are different, they can't be the same
       if L_Length /= R_Length then

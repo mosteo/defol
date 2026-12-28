@@ -162,7 +162,9 @@ defol --atomic-repos -m 0 --same-path keep copy
   itself. However, a repository isn't detected when given only a path inside
   it, so give the whole repository or a folder above it.
 - Use it with `-m 0`. Otherwise empty files are skipped, and the repositories
-  that contain any of them, which are most, are never deleted.
+  that contain any of them, which are most, are never deleted. This can be
+  slow with thousands of empty files with the same name, such as
+  `__init__.py`, unless `--same-path` is also used.
 - Links and special files never match, so repositories with any of them are
   always kept. So are folders that can't be read completely.
 - Repositories in which some files would be deleted without this switch are

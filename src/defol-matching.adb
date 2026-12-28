@@ -122,8 +122,11 @@ package body Defol.Matching is
          Hub_1 := null;
          Hub_2 := null;
 
-         if Cur_Size > 0 then
-            return;
+         if Cur_Size > 0
+           or else (for all Item of Items =>
+                      Name (Item) = Name (Items.First_Element))
+         then
+            return; --  All pairs are needed, so don't read anything
          end if;
 
          for Item of Items loop
