@@ -10,7 +10,6 @@ package body Defol_Tests.Runs is
    package Dirs renames Ada.Directories;
    package OS renames GNAT.OS_Lib;
 
-   Report_File : constant String := "defol_report.txt";
    Output_File : constant String := "output.txt";
 
    Bin_Dir : constant String :=
@@ -169,8 +168,8 @@ package body Defol_Tests.Runs is
       This.Enter;
       Assert (Dirs.Exists (Defol_Exe), "Missing: " & Defol_Exe);
 
-      if Dirs.Exists (Report_File) then
-         Dirs.Delete_File (Report_File);
+      if Dirs.Exists (Default_Report) then
+         Dirs.Delete_File (Default_Report);
       end if;
 
       OS.Spawn (Defol_Exe, Args.all, Output_File, Success, Code);
@@ -235,7 +234,8 @@ package body Defol_Tests.Runs is
 
    function Reported (This   : in out Sandbox;
                       Path   : String := "";
-                      Word   : String := "") return Natural
+                      Word   : String := "";
+                      File   : String := Default_Report) return Natural
    is
       use AAA.Strings;
 
@@ -243,7 +243,7 @@ package body Defol_Tests.Runs is
    begin
       This.Enter;
 
-      if not Dirs.Exists (Report_File) then
+      if not Dirs.Exists (File) then
          return 0; --  It isn't created when there's nothing to report
       end if;
 
@@ -254,7 +254,7 @@ package body Defol_Tests.Runs is
       end loop;
 
       return Count : Natural := 0 do
-         for Line of Vector'(Split (Replace (Read (Report_File),
+         for Line of Vector'(Split (Replace (Read (File),
                                              "" & ASCII.CR, ""), ASCII.LF))
          loop
             --  Lines are: KIND action numbers... path

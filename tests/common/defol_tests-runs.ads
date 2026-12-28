@@ -47,9 +47,12 @@ package Defol_Tests.Runs is
    --  True if there is a line in the output of the last run with exactly these
    --  words, no matter the spaces between them.
 
+   Default_Report : constant String := "defol_report.txt";
+
    function Reported (This   : in out Sandbox;
                       Path   : String := "";
-                      Word   : String := "") return Natural;
+                      Word   : String := "";
+                      File   : String := Default_Report) return Natural;
    --  Number of lines in the report for the given file or folder and with the
    --  given word (e.g. keep/dele, or the kind). When empty, any is good.
 

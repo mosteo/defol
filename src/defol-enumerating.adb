@@ -92,10 +92,17 @@ package body Defol.Enumerating is
                         Enumeration_Stats.Increment_Dirs_Found;
                         Log_Progress;
                      when File =>
-                        New_Item := New_File (Full, Dir);
-                        Items.Add (Full, New_Item);
-                        Pending_Items.Add (New_Item);
-                        Enumeration_Stats.Increment_Files_Found;
+                        if Defol_File_Ids.Same_File
+                          (Defol_File_Ids.Identify (Full), Report_Identity)
+                        then
+                           Items.Add (Full, New_Report (Full, Dir));
+                           Logger.Info ("Ignoring report file: " & Full);
+                        else
+                           New_Item := New_File (Full, Dir);
+                           Items.Add (Full, New_Item);
+                           Pending_Items.Add (New_Item);
+                           Enumeration_Stats.Increment_Files_Found;
+                        end if;
                      when Softlink =>
                         New_Item := New_Link (Full, Dir);
                         Items.Add (Full, New_Item);

@@ -511,6 +511,17 @@ package body Defol is
    function New_Link (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr
    is (New_Item (Path, Softlink, Sizes (Den.Target_Length (Path)), Parent));
 
+   ----------------
+   -- New_Report --
+   ----------------
+
+   function New_Report (Path : Den.Path; Parent : Item_Ptr) return Item_Ptr is
+   begin
+      return Result : constant Item_Ptr := New_Item (Path, File, 0, Parent) do
+         Result.Skipped := True;
+      end return;
+   end New_Report;
+
    ---------------
    -- New_Other --
    ---------------
@@ -768,6 +779,28 @@ package body Defol is
          return Is_Target (Dir) and then not Is_Target (Other_Dir);
       end Should_Delete_Dir;
 
+      ----------------------
+      -- Open_Report_File --
+      ----------------------
+
+      procedure Open_Report_File (Success : out Boolean) is
+         use Ada.Streams.Stream_IO;
+      begin
+         Create (Report_File, Out_File, Report_File_Name);
+         Flush (Report_File);
+         File_Open := True;
+         Success   := True;
+
+         if Report_Path /= "" then
+            Report_Identity :=
+              Defol_File_Ids.Identify
+                (GNAT.OS_Lib.Normalize_Pathname (Report_Path));
+         end if;
+      exception
+         when others =>
+            Success := False;
+      end Open_Report_File;
+
       -----------------------
       -- Write_To_Report_File --
       -----------------------
@@ -776,17 +809,18 @@ package body Defol is
          use Ada.Streams.Stream_IO;
 
          Line_With_Newline : constant String := Line & New_Line;
+         Success           : Boolean;
       begin
+         if not Write_Report then
+            return;
+         end if;
+
          --  Initialize file on first use
          if not File_Open then
-            begin
-               Create (Report_File, Out_File, Report_File_Name);
-               Flush (Report_File);
-               File_Open := True;
-            exception
-               when others =>
-                  Logger.Warning ("Could not create " & Report_File_Name);
-            end;
+            Open_Report_File (Success);
+            if not Success then
+               Logger.Warning ("Could not create " & Report_File_Name);
+            end if;
          end if;
 
          if File_Open then
@@ -1779,7 +1813,7 @@ package body Defol is
 
          --  Print the closing report
          Put_Line ("");
-         if not Cleanup then
+         if Write_Report and then (Report_Path /= "" or else not Cleanup) then
             Put_Line ("Report written to " & Report_File_Name & ".");
          end if;
          Put_Line ("Completed search in " & Timer.Image & " seconds using "

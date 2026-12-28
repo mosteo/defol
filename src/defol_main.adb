@@ -22,6 +22,7 @@ with Defol.Enumerating;
 with Defol.Mapping;
 with Defol.Matching;
 with Defol.Summary;
+with Defol_File_Ids;
 with Defol_Terminal;
 with Defol_Treemap;
 
@@ -59,6 +60,8 @@ is
    Switch_Summary      : constant String := "summary";
    Switch_Summary_Depth  : constant String := "summary-depth";
    Switch_List_Unmatched : constant String := "list-unmatched";
+   Switch_Report       : constant String := "report";
+   Switch_No_Report    : constant String := "no-report";
    Switch_Jobs         : constant String := "jobs";
    Switch_Map          : constant String := "map";
    Switch_Map_Style    : constant String := "map-style";
@@ -181,11 +184,25 @@ begin
                                   & "primary tree, keep others "
                                   & "(incompatible with single root mode)");
 
+   AP.Add_Option (Make_String_Option (""),
+                  Name         => Switch_Report,
+                  Long_Option  => "report",
+                  Usage        => "File to write the report to, overwriting"
+                                  & " any previous contents (default:"
+                                  & " defol_report.txt)");
+
+   AP.Add_Option (Make_Boolean_Option (False),
+                  Name         => Switch_No_Report,
+                  Long_Option  => "no-report",
+                  Usage        => "Do not write any report file");
+
    AP.Add_Option (Make_Boolean_Option (False),
                   Name         => Switch_Cleanup,
                   Long_Option  => "cleanup",
-                  Usage        => "Delete any report file in "
-                                  & "current directory or recursively below");
+                  Usage        => "Delete any report file with the default "
+                                  & "name in current directory or recursively "
+                                  & "below, except the one given with "
+                                  & "--report");
 
    AP.Add_Option (Make_Boolean_Option (False),
                   Name        => Switch_Now,
@@ -365,6 +382,10 @@ begin
         AP.Boolean_Value (Switch_Summary);
       List_Unmatched_Mode : constant Boolean :=
         AP.Boolean_Value (Switch_List_Unmatched);
+      Report_Path : constant String :=
+        AP.String_Value (Switch_Report);
+      No_Report_Mode : constant Boolean :=
+        AP.Boolean_Value (Switch_No_Report);
       Map_Mode : constant Boolean :=
         AP.Boolean_Value (Switch_Map);
 
@@ -484,7 +505,9 @@ begin
          Delete_Files_Mode => Delete_Files_Mode,
          Delete_Dirs_Mode  => Delete_Dirs_Mode,
          Dewit_Mode        => Dewit_Mode,
-         Target_Primary    => Target_Primary_Mode);
+         Target_Primary    => Target_Primary_Mode,
+         Write_Report      => not No_Report_Mode,
+         Report_Path       => Report_Path);
 
       --  Import the instantiated package for convenience
       use Defol_Instance;
@@ -568,6 +591,24 @@ begin
          end if;
       end if;
 
+      --  Validate: report destination
+      if No_Report_Mode then
+         if Report_Path /= "" then
+            Error_Exit ("--no-report cannot be combined with --report");
+         elsif List_Unmatched_Mode then
+            Error_Exit ("--no-report cannot be combined with"
+                        & " --list-unmatched");
+         end if;
+      elsif Report_Path /= ""
+        and then (for some Path of Valid_Roots =>
+                    Defol_File_Ids.Same_File
+                      (Defol_File_Ids.Identify (Path),
+                       Defol_File_Ids.Identify
+                         (GNAT.OS_Lib.Normalize_Pathname (Report_Path))))
+      then
+         Error_Exit ("--report cannot be one of the paths to compare");
+      end if;
+
       --  Validate: --map is only for viewing, and needs one or two folders
       if Map_Mode then
          if Delete_Files_Mode or else Delete_Dirs_Mode or else Dewit_Mode
@@ -610,6 +651,39 @@ begin
          Simple_Logging.Level := Simple_Logging.Detail;
       end if;
 
+      Single_Root := Natural (Valid_Roots.Length) < 2;
+
+      if Valid_Roots.Is_Empty then
+         Logger.Error ("No valid roots to process");
+         GNAT.OS_Lib.OS_Exit (1);
+      end if;
+
+      --  Validate: --target-primary requires multiple roots
+      if Target_Primary_Mode and then Single_Root then
+         Logger.Error ("--target-primary requires multiple roots");
+         GNAT.OS_Lib.OS_Exit (1);
+      end if;
+
+      --  Validate: --match-outsiders requires multiple roots
+      if AP.Boolean_Value (Switch_Outsiders) and then Single_Root then
+         Logger.Error
+           ("--match-outsiders requires multiple roots");
+         GNAT.OS_Lib.OS_Exit (1);
+      end if;
+
+      --  Once there can't be other errors in the arguments, overwrite the
+      --  report. This must precede enumeration for it to be ignored there.
+      if Report_Path /= "" then
+         declare
+            Success : Boolean;
+         begin
+            Pending_Items.Open_Report_File (Success);
+            if not Success then
+               Error_Exit ("Cannot create report file: " & Report_Path);
+            end if;
+         end;
+      end if;
+
       --  Create items for each validated root path (Build_Roots already
       --  handled deduplication, softlink skipping, and containment checks).
       for Full_Path of Valid_Roots loop
@@ -639,31 +713,11 @@ begin
          end;
       end loop;
 
-      Single_Root := Natural (Valid_Roots.Length) < 2;
-
-      if First_Root = null then
-         Logger.Error ("No valid roots to process");
-         GNAT.OS_Lib.OS_Exit (1);
-      end if;
-
       if not Single_Root then
          Logger.Info ("Reference path: " & First_Root.Path);
          Logger.Debug ("Operating in multiple-root mode");
       else
          Logger.Debug ("Operating in single-root mode");
-      end if;
-
-      --  Validate: --target-primary requires multiple roots
-      if Target_Primary_Mode and then Single_Root then
-         Logger.Error ("--target-primary requires multiple roots");
-         GNAT.OS_Lib.OS_Exit (1);
-      end if;
-
-      --  Validate: --match-outsiders requires multiple roots
-      if AP.Boolean_Value (Switch_Outsiders) and then Single_Root then
-         Logger.Error
-           ("--match-outsiders requires multiple roots");
-         GNAT.OS_Lib.OS_Exit (1);
       end if;
 
       Pending_Dirs.Mark_Done;

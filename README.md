@@ -96,7 +96,18 @@ tree.
 Match sets are deterministic, with files sorted by their match kind and path.
 
 Results are saved to a `defol_report.txt` file in the current working
-directory.
+directory. When there is nothing to report, this file isn't created, and one
+from a previous run is left as it was.
+
+Use `--report FILE` to write to another file, whose parent folder must exist.
+This file is always overwritten, even if there is nothing to report, and
+`defol` ends with an error before comparing anything if it can't be created. If
+it is within one of the folders to compare, it is ignored and counted as
+skipped.
+
+Use `--no-report` to not write any file. Use `--cleanup` to delete all files
+named `defol_report.txt` in the current directory and below. A file given with
+`--report` is never deleted.
 
 ### Hard Links
 
